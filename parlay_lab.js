@@ -170,7 +170,9 @@ function summarize(days, legLog){
   const rec = {}, add = (k, P) => { const x = rec[k] ||= {w:0, l:0, push:0, pl:0, legs:0, legW:0}; if (P.res === "win") x.w++; else if (P.res === "loss") x.l++; else if (P.res === "push") x.push++; x.pl += P.pl || 0;
     for (const l of P.legs){ if (l.r === "win" || l.r === "loss"){ x.legs++; if (l.r === "win") x.legW++; } } };
   for (const d of Object.values(days)) for (const P of d.parlays){ if (P.res === "open" || !P.res) continue;
-    add((d.replay ? "replay|" : "live|") + P.name, P); add((d.replay ? "replay|" : "live|") + "All", P); }
+    const pre = d.replay ? "replay|" : "live|";
+    add(pre + P.name, P); add(pre + "All", P);
+    for (const lg of new Set(P.legs.map(l => l.lg))){ add(lg + "|" + pre + P.name, P); add(lg + "|" + pre + "All", P); } }
   for (const x of Object.values(rec)) x.pl = +x.pl.toFixed(2);
   const adj = learn(legLog), cal = {};
   for (const [k, v] of Object.entries(adj)) if (v.n >= 30) cal[k] = {n: v.n, hit: +v.hit.toFixed(3), p: +v.p.toFixed(3)};

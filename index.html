@@ -135,7 +135,7 @@ tr.pl[aria-expanded="true"] td{background:var(--court-soft)}
 .st{font-family:var(--mono);font-size:10.5px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;padding:2px 7px;border-radius:4px;display:inline-block}
 .st.ok{background:var(--hit-soft);color:var(--hit)}.st.out{background:var(--miss-soft);color:var(--miss)}.st.dnp{background:var(--warn-soft);color:var(--warn)}
 .best{font-family:var(--mono);font-size:12.5px;font-weight:700;color:var(--court)}
-.chips{display:flex;gap:4px;flex-wrap:nowrap}
+.chips{display:flex;gap:4px;flex-wrap:wrap;min-width:0}.chip{white-space:nowrap}
 .chip{font-family:var(--mono);font-size:11px;padding:2px 6px;border-radius:4px;background:var(--hit-soft);color:var(--hit);font-weight:600}
 .chip.more{background:none;color:var(--muted);font-weight:400}
 .small{font-family:var(--mono);font-size:10px;color:var(--muted);margin-left:5px;text-transform:uppercase;letter-spacing:.05em}
@@ -1388,10 +1388,14 @@ function go(id){
 }
 function build(){
   const p = active(); if (!p) return;
+  // the Prop Edge Finder section is added after load: give it a chip, just before Game odds
+  const pe = p.querySelector(":scope > section[id^='pe-']"), list = targets[p.id] || (targets[p.id] = []);
+  if (pe && !list.some(t => t.id === pe.id)){ const i = list.findIndex(t => t.label === "Game odds"); list.splice(i < 0 ? list.length : i, 0, {id: pe.id, label: "Edge Finder"}); }
   chips.innerHTML = (targets[p.id] || []).map(t => `<a href="#${t.id}" data-id="${t.id}">${t.label}</a>`).join("");
   chips.querySelectorAll("a").forEach(a => a.onclick = e => { e.preventDefault(); go(a.dataset.id); });
   spy();
 }
+window.PB_chips = () => build();
 function spy(){
   const p = active(); if (!p) return;
   const list = targets[p.id] || [], line = offset() + 20;
@@ -2161,7 +2165,7 @@ function tkItems(){
 function tkRender(){
   const el = $("tk-track"); if (!el) return;
   const it = tkItems();
-  const blank = !S.nba.at && !S.nfl.at ? "Loading live scores…" : "No games live right now. Milestones, hot streaks, cashed props and props on pace show up here as games play.";
+  const blank = !S.nba.at && !S.nfl.at ? (S.nba.err && S.nfl.err ? "Live scores unavailable right now. Tap Refresh in Games & props to try again." : "Loading live scores…") : "No games live right now. Milestones, hot streaks, cashed props and props on pace show up here as games play.";
   const html = it.length ? it.map(x => `<span class="tk-i ${x.cls}"><b class="tk-lg">${x.lg}</b>${x.tag ? `<em>${esc(x.tag)}</em>` : ""}<span>${esc(x.txt)}</span>${x.sub ? `<small>${esc(x.sub)}</small>` : ""}</span>`).join("") : `<span class="tk-i"><b class="tk-lg">NBA · NFL</b><span>${blank}</span></span>`;
   el.innerHTML = html + html;
   el.style.setProperty("--tk-d", Math.max(35, it.length * 5) + "s");
@@ -2212,7 +2216,7 @@ function render(lg){
   const docs = ready ? Object.fromEntries(todayDocs(lg).map(x => [x.g.id, 1])) : {};
   const gp = $(`gp-${lg}`); if (gp) gp.dataset.live = s.games.length && !s.err ? "1" : "0";
   el.innerHTML = `
-    <div class="lv-bar"><span class="lv-st">${s.busy?"Refreshing…":at?`${live?`<span class="lv-dot"></span>${live} live · `:""}Updated ${at}`:"Loading live scores…"}</span>
+    <div class="lv-bar"><span class="lv-st">${s.busy?"Refreshing…":at?`${live?`<span class="lv-dot"></span>${live} live · `:""}Updated ${at}`:e?"Live scores unavailable":"Loading live scores…"}</span>
       <label><input type="checkbox" id="lv-auto-${lg}" ${auto?"checked":""}> Auto-refresh while games are live</label>
       <button type="button" id="lv-ref-${lg}">Refresh</button></div>
     ${e?`<div class="lv-msg">${esc(e.t)}${e.allow?` <button class="lv-allow" type="button" id="lv-allow-${lg}">Allow live data</button>`:""}</div>`:""}
@@ -2785,6 +2789,7 @@ function mount(lg){
   const el = document.createElement("section"); el.className = "x-sec"; el.id = "pe-" + lg; el.setAttribute("aria-labelledby", "pe-h-" + lg);
   el.innerHTML = `<h2 id="pe-h-${lg}">Prop Edge Finder</h2><p class="muted">Scoring props…</p>`;
   sec.parentNode.insertBefore(el, sec);
+  if (window.PB_chips) window.PB_chips();
 }
 document.addEventListener("click", e => {
   const b = e.target.closest("[data-pe]"); if (!b) return;
@@ -2962,7 +2967,7 @@ set();addEventListener("resize",set);addEventListener("load",set);if(window.Resi
   .tw table,.tw tbody{display:block;width:100%}
   .tw thead{display:none}
   tr.pl{display:grid;grid-template-columns:44px minmax(0,1fr) auto;gap:3px 8px;align-items:center;padding:8px 10px;margin-bottom:8px;background:var(--panel);border:1px solid var(--line);border-radius:10px;cursor:pointer}
-  tr.pl>td{display:block;border:0;padding:0;min-width:0}
+  tr.pl>td{display:block;border:0;padding:0;min-width:0;white-space:normal}
   tr.pl>td:nth-child(n+3):nth-last-child(n+4){display:none}
   tr.pl>td:first-child{grid-column:1;grid-row:1}
   tr.pl>td:nth-child(2){grid-column:2;grid-row:1}
@@ -3365,6 +3370,11 @@ function saveFile(f){ const a = document.createElement("a"); a.href = URL.create
 /* ---- views (All / Overs only / Unders only) and leg swaps. The locked card is the mock record; swaps and side views are
    the user's own versions, built in the browser from the day's swap pool (parlays.json `pool`) and saved on this device. ---- */
 let VIEW = "all", OPEN = null, SHOWN = [];
+// the lab follows the NBA / NFL tab: each side shows only parlays and legs from its own league
+const LG = () => { const t = document.getElementById("tab-nfl"); return t && !t.hidden ? "nfl" : "nba"; };
+const DAYS = {nba: null, nfl: null};
+const hasLg = (d, lg) => d.parlays.some(P => P.legs.some(l => l.lg === lg)) || (d.pool || []).some(l => l.lg === lg);
+for (const id of ["tb-nba", "tb-nfl"]){ const b = document.getElementById(id); if (b) b.addEventListener("click", () => setTimeout(() => { if (DATA){ DAY = null; OPEN = null; draw(); } }, 0)); }
 let EDITS = {}; try { EDITS = JSON.parse(localStorage.getItem("pb-pl-edits") || "{}"); } catch (e) {}
 const saveEdits = () => { try { localStorage.setItem("pb-pl-edits", JSON.stringify(EDITS)); } catch (e) {} };
 const lkey = l => [l.id, l.n, l.k, l.sd, l.l].join("|");
@@ -3409,7 +3419,9 @@ function buildSide(pool, side){
 }
 function shown(){
   const d = DATA.days[DAY]; if (!d) return [];
-  const base = VIEW === "all" ? d.parlays.map(P => ({...P, legs: P.legs.map(l => ({...l}))})) : (d.pool ? buildSide(d.pool, VIEW === "over" ? "OVER" : "UNDER") : []);
+  const lg = LG();
+  const base = VIEW === "all" ? d.parlays.filter(P => P.legs.some(l => l.lg === lg)).map(P => ({...P, legs: P.legs.map(l => ({...l}))}))
+    : (d.pool ? buildSide(d.pool.filter(l => l.lg === lg), VIEW === "over" ? "OVER" : "UNDER") : []);
   for (const P of base){
     const e = EDITS[ekey(P)];
     if (e && d.pool) for (const [i, key] of Object.entries(e)){ const alt = d.pool.find(l => lkey(l) === key); if (alt && P.legs[+i]){ P.legs[+i] = {...alt}; P.edited = true; } }
@@ -3419,7 +3431,7 @@ function shown(){
 }
 function alternatives(P, li){
   const d = DATA.days[DAY], cur = P.legs[li], others = P.legs.filter((_, j) => j !== li);
-  return d.pool.filter(c => (VIEW === "all" || c.sd === (VIEW === "over" ? "OVER" : "UNDER")) && (c.r || "open") === "open" &&
+  return d.pool.filter(c => c.lg === cur.lg && (VIEW === "all" || c.sd === (VIEW === "over" ? "OVER" : "UNDER")) && (c.r || "open") === "open" &&
       (P.sgp ? c.id === cur.id : !others.some(o => o.id === c.id)) && !P.legs.some(o => pk(o) === pk(c)))
     .sort((a, b) => b.p - a.p).slice(0, 6);
 }
@@ -3454,23 +3466,29 @@ function card(P, i){
 }
 function draw(){
   const rank = k => (DATA.days[k].replay ? 0 : 2) + (k.startsWith("nfl") ? 0 : 1);
-  const keys = Object.keys(DATA.days).sort((a, b) => rank(b) - rank(a) || b.localeCompare(a));
-  if (!DAY || !DATA.days[DAY]) DAY = keys[0];
-  const d = DATA.days[DAY], r = DATA.rec, names = ["Steady", "Sharp", "Same game", "Mixed"];
+  const lg = LG();
+  const keys = Object.keys(DATA.days).filter(k => hasLg(DATA.days[k], lg)).sort((a, b) => rank(b) - rank(a) || b.localeCompare(a));
+  if (!keys.length){ body.innerHTML = `<p class="muted">No ${lg.toUpperCase()} parlays yet.</p>`; return; }
+  if (!DAY || !keys.includes(DAY)) DAY = keys.includes(DAYS[lg]) ? DAYS[lg] : keys[0];
+  DAYS[lg] = DAY;
+  const d = DATA.days[DAY], r0 = DATA.rec, names = ["Steady", "Sharp", "Same game", "Mixed"];
+  const r = new Proxy({}, {get: (_, k) => r0[lg + "|" + k]});
   const live = names.some(n => r["live|" + n]);
+  const today = todayET(), noLiveToday = !(DATA.days[today] && !DATA.days[today].replay && hasLg(DATA.days[today], lg));
   if (VIEW !== "all" && !d.pool) VIEW = "all";
   SHOWN = shown();
   const vb = (v, t) => `<button type="button" data-pl-act="view" data-v="${v}" class="${VIEW === v ? "on" : ""}" aria-pressed="${VIEW === v}" ${v !== "all" && !d.pool ? "disabled" : ""}>${t}</button>`;
   body.innerHTML = `<div class="pl-bar"><select id="pl-d" aria-label="Day">${keys.map(k => `<option value="${k}" ${k === DAY ? "selected" : ""}>${esc(dayLbl(k))}</option>`).join("")}</select>
       <div class="pl-v" role="group" aria-label="Which side">${vb("all", "All")}${vb("over", "Overs only")}${vb("under", "Unders only")}</div>
       <span class="pl-note">${VIEW === "all" ? `Mock $${DATA.stake} per parlay. % = the model's chance all 4 legs hit. Locked about 100 minutes before the first game (after injury news), never changed after.` : `${VIEW === "over" ? "Overs" : "Unders"} only, built from today's legs the model gives 50%+. Your version: the mock record still uses the locked card.`}${canSwap(d) ? " Tap ⇄ Swap on a leg to trade it for another." : d.pool ? "" : " Overs/Unders and swaps work on today's card."}</span></div>
+    ${noLiveToday ? `<p class="pl-note">${lg === "nfl" ? "No NFL games today. The next live NFL card locks about 100 minutes before the next NFL kickoff; past weeks below are backtests." : "No NBA card today yet. It locks about 100 minutes before the first tip-off."}</p>` : ""}
     <div class="pl-g">${SHOWN.map(card).join("") || `<p class="muted">${VIEW === "all" ? "No parlay today: not enough posted lines." : "Not enough 50%+ " + (VIEW === "over" ? "Overs" : "Unders") + " today to build a 4-leg parlay."}</p>`}</div>
     <h3 style="margin:6px 0 0;font-size:14px">Record</h3>
     <div style="overflow-x:auto"><table class="pl-t"><thead><tr><th>Parlay</th><th>W-L</th><th>Legs hit</th><th>P/L</th><th>ROI</th></tr></thead><tbody>
       ${live ? `<tr><td colspan="5" class="pl-note" style="text-align:left;white-space:normal">Live (picked before the games)</td></tr>` + names.map(n => recRow(n, r["live|" + n])).join("") + recRow("All", r["live|All"]) : ""}
       <tr><td colspan="5" class="pl-note" style="text-align:left;white-space:normal">Backtest (past days, using only stats known before each game)</td></tr>${names.map(n => recRow(n, r["replay|" + n])).join("")}${recRow("All", r["replay|All"])}</tbody></table></div>
     <p class="pl-note">How it learns: every graded leg is compared with the chance the model gave it. When a kind of leg (say NFL rushing Overs) keeps cashing less than promised, its chance is marked down before the next day's picks. Backtest NBA days through Nov 16 overlap the games the model was fitted on, so the live record is the real test. Mock results only, not betting advice.</p>`;
-  document.getElementById("pl-d").onchange = e => { DAY = e.target.value; OPEN = null; draw(); };
+  document.getElementById("pl-d").onchange = e => { DAY = e.target.value; DAYS[LG()] = DAY; OPEN = null; draw(); };
   prepImages();
 }
 async function loadLab(){
