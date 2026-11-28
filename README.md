@@ -77,3 +77,12 @@ No JSON contracts changed. The page reads the existing `status.json` `errors` li
   of the other parlays. Card-wide "use each player/game once or twice" rules were tested and dropped: they made the legs worse.
   Backtest after the pass: 41-103, legs 68.9%, +$462 on $10 stakes (before: 36-108, 65.7%, +$362). The refit is in-sample for
   these days, so the live record from Nov 29 is the real test.
+
+## Parlay Lab: swaps and Overs/Unders views (Nov 28, 2026)
+
+- `parlay_lab.js` adds a `pool` to today's live card: every leg the model gives 50%+ (top 25 per game per side), refreshed with
+  current lines until each game starts, then frozen and graded. Pools are kept for today and yesterday only (~35 KB a day).
+- Site: **All / Overs only / Unders only** buttons. Side views rebuild Steady, Sharp, Same game and Best value from the pool with
+  the same recipe as the lab. **⇄ Swap** on any open leg lists up to 6 alternatives (other games for one-per-game parlays, the same
+  game for Same game); price, chance and payout recalc. Edits are saved on the device (`pb-pl-edits`), with Reset.
+- Swaps and side views are the user's own versions; the mock record always uses the locked card.

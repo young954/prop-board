@@ -224,6 +224,9 @@ footer a{color:var(--court)}
 .pl-t{width:100%;border-collapse:collapse;font:500 11.5px var(--mono)}.pl-t th,.pl-t td{padding:4px 4px;white-space:nowrap;text-align:right;border-bottom:1px solid var(--line)}.pl-t th:first-child,.pl-t td:first-child{text-align:left}
 .pl-t .up{color:var(--hit)}.pl-t .dn{color:var(--miss)}
 .pl-note{font-size:12px;color:var(--muted)}
+.pl-v{display:flex;gap:4px;flex-wrap:wrap}.pl-v button{font:700 12px var(--mono);padding:6px 11px;border-radius:999px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer;min-height:32px}.pl-v button.on{background:var(--court);border-color:var(--court);color:#050604}.pl-v button:disabled{opacity:.45;cursor:default}
+.pl-oc{display:flex;flex-direction:column;align-items:flex-end;gap:4px}.pl-c li .pl-sw{font:700 11px var(--mono);padding:4px 10px;border-radius:999px;border:1px dashed var(--line);background:none;color:var(--court);cursor:pointer;min-height:28px}.pl-c li .pl-sw.on{border-style:solid;border-color:var(--court)}
+.pl-c li.pl-alts{display:flex;flex-direction:column;gap:4px;padding:6px;border-radius:10px;background:var(--bg);border:1px solid var(--line)}.pl-alts button{display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;font:500 13px var(--body);padding:7px 9px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}.pl-alts button span{font:600 11px var(--mono);color:var(--muted)}.pl-ed{font:700 10px var(--mono);color:var(--warn);text-transform:uppercase}
 .pl-a{display:flex;gap:6px}.pl-a button{flex:1;font:700 12px var(--mono);padding:7px 8px;border-radius:999px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer;min-height:34px}.pl-a button:active{transform:scale(.97)}.pl-a button.ok{border-color:var(--hit);color:var(--hit)}
 </style>
 
@@ -3351,17 +3354,85 @@ function makeImage(P){
     out.toBlob(b => ok(b ? new File([b], `parlay-${String(P.name).toLowerCase().replace(/\W+/g, "-")}-${DAY}.png`, {type: "image/png"}) : null), "image/png");
   } catch (e) { ok(null); } });
 }
+const sig = P => DAY + "|" + VIEW + "|" + P.name + "|" + P.legs.map(lkey).join(",");
 async function prepImages(){
-  const d = DATA && DATA.days[DAY]; if (!d) return;
+  if (!DATA || !DATA.days[DAY]) return;
   try { if (document.fonts) await document.fonts.ready; } catch (e) {}
-  d.parlays.forEach((P, i) => { const k = DAY + "|" + i; if (!IMG[k]) IMG[k] = makeImage(P); });
+  SHOWN.forEach(P => { const k = sig(P); if (!IMG[k]) IMG[k] = makeImage(P); });
 }
 function saveFile(f){ const a = document.createElement("a"); a.href = URL.createObjectURL(f); a.download = f.name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
+
+/* ---- views (All / Overs only / Unders only) and leg swaps. The locked card is the mock record; swaps and side views are
+   the user's own versions, built in the browser from the day's swap pool (parlays.json `pool`) and saved on this device. ---- */
+let VIEW = "all", OPEN = null, SHOWN = [];
+let EDITS = {}; try { EDITS = JSON.parse(localStorage.getItem("pb-pl-edits") || "{}"); } catch (e) {}
+const saveEdits = () => { try { localStorage.setItem("pb-pl-edits", JSON.stringify(EDITS)); } catch (e) {} };
+const lkey = l => [l.id, l.n, l.k, l.sd, l.l].join("|");
+const pk = l => l.id + "|" + l.n;
+const dec = o => o > 0 ? 1 + o / 100 : 1 + 100 / -o;
+const todayET = () => new Date().toLocaleDateString("en-CA", {timeZone: "America/New_York"});
+const canSwap = d => !!(d && d.pool && d.pool.length && DAY === todayET());
+const ekey = P => DAY + "|" + VIEW + "|" + P.name;
+function recalc(P){
+  const hc = P.sgp ? (DATA.sgpHaircut || .8) : 1;
+  P.dec = +(P.legs.reduce((s, l) => s * dec(l.o), 1) * hc).toFixed(2);
+  P.p = P.legs.reduce((s, l) => s * l.p, 1);
+  const rs = P.legs.map(l => l.r || "open");
+  if (rs.includes("loss")){ P.res = "loss"; P.pl = -DATA.stake; }
+  else if (rs.includes("open")){ P.res = "open"; delete P.pl; }
+  else { const w = P.legs.filter(l => l.r === "win"); if (!w.length){ P.res = "push"; P.pl = 0; }
+    else { P.res = "win"; P.pl = +(DATA.stake * (w.reduce((s, l) => s * dec(l.o), 1) * hc - 1)).toFixed(2); } }
+  return P;
+}
+// same recipe as parlay_lab.js, run on one side of the pool
+function buildSide(pool, side){
+  const ok = pool.filter(c => c.sd === side), out = [], word = side === "OVER" ? "Overs" : "Unders";
+  let sgpId = null;
+  const pick = (list, n, avoid) => { for (const lvl of [0, 1]){ const legs = [], games = new Set();
+      for (const c of list){ if (legs.length === n) break; if (games.has(c.id) || (lvl < 1 && c.id === sgpId) || legs.some(x => pk(x) === pk(c))) continue; legs.push(c); games.add(c.id); }
+      if (legs.length === n && !(avoid && legs.every(x => avoid.some(y => lkey(y) === lkey(x))))) return legs; }
+    return null; };
+  let best = null;
+  for (const id of new Set(ok.map(c => c.id))){ const legs = [];
+    for (const c of ok.filter(c => c.id === id).sort((a, b) => b.p - a.p)){ if (legs.length === 4) break; if (!legs.some(x => pk(x) === pk(c))) legs.push(c); }
+    if (legs.length === 4){ const p = legs.reduce((s, l) => s * l.p, 1); if (!best || p > best.p) best = {legs, p, id}; } }
+  if (best) sgpId = best.id;
+  const st = pick(ok.filter(c => c.ev >= 0).sort((a, b) => b.p - a.p), 4);
+  if (st) out.push({name: "Steady", why: `${word} only: the 4 most likely fairly-priced legs, one per game`, legs: st});
+  let sh = pick(ok.filter(c => c.p >= .57 && c.ev > 0).sort((a, b) => b.p - a.p), 4, st), why = `${word} only: every leg 57%+ and priced in our favor`;
+  if (!sh){ sh = pick(ok.filter(c => c.p >= .54 && c.ev > 0).sort((a, b) => b.ev - a.ev), 4, st); why = `${word} only, thin slate: every leg 54%+ and priced in our favor`; }
+  if (sh) out.push({name: "Sharp", why, legs: sh});
+  if (best) out.push({name: "Same game", sgp: true, why: `${word} only: 4 players from the one game the model likes most (payout cut 20%)`, legs: best.legs});
+  const val = pick(ok.filter(c => c.ev > 0).sort((a, b) => b.ev - a.ev), 4, st);
+  if (val) out.push({name: "Best value", why: `${word} only: the 4 legs priced most in our favor, one per game`, legs: val});
+  return out.map(P => ({...P, custom: true, legs: P.legs.map(l => ({...l}))}));
+}
+function shown(){
+  const d = DATA.days[DAY]; if (!d) return [];
+  const base = VIEW === "all" ? d.parlays.map(P => ({...P, legs: P.legs.map(l => ({...l}))})) : (d.pool ? buildSide(d.pool, VIEW === "over" ? "OVER" : "UNDER") : []);
+  for (const P of base){
+    const e = EDITS[ekey(P)];
+    if (e && d.pool) for (const [i, key] of Object.entries(e)){ const alt = d.pool.find(l => lkey(l) === key); if (alt && P.legs[+i]){ P.legs[+i] = {...alt}; P.edited = true; } }
+    if (P.edited || P.custom) recalc(P);
+  }
+  return base;
+}
+function alternatives(P, li){
+  const d = DATA.days[DAY], cur = P.legs[li], others = P.legs.filter((_, j) => j !== li);
+  return d.pool.filter(c => (VIEW === "all" || c.sd === (VIEW === "over" ? "OVER" : "UNDER")) && (c.r || "open") === "open" &&
+      (P.sgp ? c.id === cur.id : !others.some(o => o.id === c.id)) && !P.legs.some(o => pk(o) === pk(c)))
+    .sort((a, b) => b.p - a.p).slice(0, 6);
+}
 body.addEventListener("click", async e => {
   const btn = e.target.closest("[data-pl-act]"); if (!btn || !DATA) return;
-  const P = DATA.days[DAY]?.parlays[+btn.dataset.i]; if (!P) return;
-  if (btn.dataset.plAct === "copy") { flash(btn, (await copyText(shareText(P))) ? "Copied ✓" : "Couldn't copy"); return; }
-  const k = DAY + "|" + btn.dataset.i; if (!IMG[k]) IMG[k] = makeImage(P);
+  const act = btn.dataset.plAct;
+  if (act === "view"){ VIEW = btn.dataset.v; OPEN = null; draw(); return; }
+  const i = +btn.dataset.i, P = SHOWN[i]; if (!P) return;
+  if (act === "swap"){ OPEN = OPEN === i + "|" + btn.dataset.li ? null : i + "|" + btn.dataset.li; draw(); return; }
+  if (act === "pick"){ const k = ekey(P); (EDITS[k] ||= {})[btn.dataset.li] = btn.dataset.key; saveEdits(); OPEN = null; draw(); return; }
+  if (act === "reset"){ delete EDITS[ekey(P)]; saveEdits(); OPEN = null; draw(); return; }
+  if (act === "copy") { flash(btn, (await copyText(shareText(P))) ? "Copied ✓" : "Couldn't copy"); return; }
+  const k = sig(P); if (!IMG[k]) IMG[k] = makeImage(P);
   const file = await IMG[k]; if (!file) { flash(btn, "Couldn't make image"); return; }
   if (navigator.canShare && navigator.canShare({files: [file]})) {
     try { await navigator.share({files: [file], title: "Parlay Lab: " + P.name}); }
@@ -3369,12 +3440,17 @@ body.addEventListener("click", async e => {
   } else { saveFile(file); flash(btn, "Image saved"); }
 });
 function card(P, i){
-  const res = P.res || "open";
-  return `<article class="pl-c ${res}"><div class="pl-h"><b>${esc(P.name)}</b><span class="pl-x">${P.dec.toFixed(2)}x · ${(P.p * 100).toFixed(1)}%</span></div>
-    <div class="pl-why">${esc(P.why)}</div>
-    <ul>${P.legs.map(l => `<li><span>${ICON[l.r] || "⏳"}</span><span><b>${esc(l.n)}</b> ${l.sd === "OVER" ? "Over" : "Under"} ${l.l} ${esc(l.lbl)} <span class="o">${esc(l.t)} vs ${esc(l.opp)}${l.v != null ? " · got " + l.v : ""}</span></span><span class="o">${ml(l.o)} ${esc(l.bk || "")}</span></li>`).join("")}</ul>
-    <div class="pl-r ${res === "win" ? "w" : res === "loss" ? "l" : ""}">${res === "open" ? `Pending · $${DATA.stake} pays $${(DATA.stake * P.dec).toFixed(2)} if all 4 hit` : res === "win" ? "Cashed " + money(P.pl) : res === "loss" ? "Lost " + money(P.pl) : "Push"}</div>
-    <div class="pl-a"><button type="button" data-pl-act="copy" data-i="${i}" aria-label="Copy ${esc(P.name)} parlay">Copy</button><button type="button" data-pl-act="share" data-i="${i}" aria-label="Share ${esc(P.name)} parlay">Share</button></div></article>`;
+  const res = P.res || "open", d = DATA.days[DAY], sw = canSwap(d);
+  const leg = (l, li) => {
+    const open = OPEN === i + "|" + li, alts = open ? alternatives(P, li) : [];
+    return `<li><span>${ICON[l.r] || "⏳"}</span><span><b>${esc(l.n)}</b> ${l.sd === "OVER" ? "Over" : "Under"} ${l.l} ${esc(l.lbl)} <span class="o">${esc(l.t)} vs ${esc(l.opp)}${l.v != null ? " · got " + l.v : ""}${sw ? " · " + Math.round(l.p * 100) + "%" : ""}</span></span><span class="o pl-oc">${ml(l.o)} ${esc(l.bk || "")}${sw && (l.r || "open") === "open" ? `<button type="button" class="pl-sw${open ? " on" : ""}" data-pl-act="swap" data-i="${i}" data-li="${li}" aria-label="Swap ${esc(l.n)}" aria-expanded="${open}">⇄ Swap</button>` : ""}</span></li>
+      ${open ? `<li class="pl-alts">${alts.length ? alts.map(c => `<button type="button" data-pl-act="pick" data-i="${i}" data-li="${li}" data-key="${esc(lkey(c))}"><b>${esc(c.n)}</b> ${c.sd === "OVER" ? "Over" : "Under"} ${c.l} ${esc(c.lbl)}<span>${Math.round(c.p * 100)}% · ${ml(c.o)} ${esc(c.bk || "")}${P.sgp ? "" : " · " + esc(c.t) + " vs " + esc(c.opp)}</span></button>`).join("") : `<p class="pl-note">No other ${P.sgp ? "legs in this game" : "games"} with a 50%+ leg left${VIEW === "all" ? "" : " on this side"}.</p>`}</li>` : ""}`;
+  };
+  return `<article class="pl-c ${res}"><div class="pl-h"><b>${esc(P.name)}${P.edited ? ' <small class="pl-ed">edited</small>' : ""}</b><span class="pl-x">${P.dec.toFixed(2)}x · ${(P.p * 100).toFixed(1)}%</span></div>
+    <div class="pl-why">${esc(P.why)}${P.custom || P.edited ? " · your version, not in the mock record" : ""}</div>
+    <ul>${P.legs.map(leg).join("")}</ul>
+    <div class="pl-r ${res === "win" ? "w" : res === "loss" ? "l" : ""}">${res === "open" ? `Pending · $${DATA.stake} pays $${(DATA.stake * P.dec).toFixed(2)} if all ${P.legs.length} hit` : res === "win" ? "Cashed " + money(P.pl) : res === "loss" ? "Lost " + money(P.pl) : "Push"}</div>
+    <div class="pl-a">${P.edited ? `<button type="button" data-pl-act="reset" data-i="${i}">Reset</button>` : ""}<button type="button" data-pl-act="copy" data-i="${i}" aria-label="Copy ${esc(P.name)} parlay">Copy</button><button type="button" data-pl-act="share" data-i="${i}" aria-label="Share ${esc(P.name)} parlay">Share</button></div></article>`;
 }
 function draw(){
   const rank = k => (DATA.days[k].replay ? 0 : 2) + (k.startsWith("nfl") ? 0 : 1);
@@ -3382,15 +3458,19 @@ function draw(){
   if (!DAY || !DATA.days[DAY]) DAY = keys[0];
   const d = DATA.days[DAY], r = DATA.rec, names = ["Steady", "Sharp", "Same game", "Mixed"];
   const live = names.some(n => r["live|" + n]);
+  if (VIEW !== "all" && !d.pool) VIEW = "all";
+  SHOWN = shown();
+  const vb = (v, t) => `<button type="button" data-pl-act="view" data-v="${v}" class="${VIEW === v ? "on" : ""}" aria-pressed="${VIEW === v}" ${v !== "all" && !d.pool ? "disabled" : ""}>${t}</button>`;
   body.innerHTML = `<div class="pl-bar"><select id="pl-d" aria-label="Day">${keys.map(k => `<option value="${k}" ${k === DAY ? "selected" : ""}>${esc(dayLbl(k))}</option>`).join("")}</select>
-      <span class="pl-note">Mock $${DATA.stake} per parlay. % = the model's chance all 4 legs hit. Locked about 100 minutes before the first game (after injury news), never changed after.</span></div>
-    <div class="pl-g">${d.parlays.map(card).join("") || `<p class="muted">No parlay today: not enough posted lines.</p>`}</div>
+      <div class="pl-v" role="group" aria-label="Which side">${vb("all", "All")}${vb("over", "Overs only")}${vb("under", "Unders only")}</div>
+      <span class="pl-note">${VIEW === "all" ? `Mock $${DATA.stake} per parlay. % = the model's chance all 4 legs hit. Locked about 100 minutes before the first game (after injury news), never changed after.` : `${VIEW === "over" ? "Overs" : "Unders"} only, built from today's legs the model gives 50%+. Your version: the mock record still uses the locked card.`}${canSwap(d) ? " Tap ⇄ Swap on a leg to trade it for another." : d.pool ? "" : " Overs/Unders and swaps work on today's card."}</span></div>
+    <div class="pl-g">${SHOWN.map(card).join("") || `<p class="muted">${VIEW === "all" ? "No parlay today: not enough posted lines." : "Not enough 50%+ " + (VIEW === "over" ? "Overs" : "Unders") + " today to build a 4-leg parlay."}</p>`}</div>
     <h3 style="margin:6px 0 0;font-size:14px">Record</h3>
     <div style="overflow-x:auto"><table class="pl-t"><thead><tr><th>Parlay</th><th>W-L</th><th>Legs hit</th><th>P/L</th><th>ROI</th></tr></thead><tbody>
       ${live ? `<tr><td colspan="5" class="pl-note" style="text-align:left;white-space:normal">Live (picked before the games)</td></tr>` + names.map(n => recRow(n, r["live|" + n])).join("") + recRow("All", r["live|All"]) : ""}
       <tr><td colspan="5" class="pl-note" style="text-align:left;white-space:normal">Backtest (past days, using only stats known before each game)</td></tr>${names.map(n => recRow(n, r["replay|" + n])).join("")}${recRow("All", r["replay|All"])}</tbody></table></div>
     <p class="pl-note">How it learns: every graded leg is compared with the chance the model gave it. When a kind of leg (say NFL rushing Overs) keeps cashing less than promised, its chance is marked down before the next day's picks. Backtest NBA days through Nov 16 overlap the games the model was fitted on, so the live record is the real test. Mock results only, not betting advice.</p>`;
-  document.getElementById("pl-d").onchange = e => { DAY = e.target.value; draw(); };
+  document.getElementById("pl-d").onchange = e => { DAY = e.target.value; OPEN = null; draw(); };
   prepImages();
 }
 async function loadLab(){

@@ -148,6 +148,7 @@ function legResult(l){
   return v === l.l ? "push" : (v > l.l) === (l.sd === "OVER") ? "win" : "loss";
 }
 function grade(day){
+  for (const l of day.pool || []){ if (l.r && l.r !== "open") continue; const r = legResult(l); l.r = r || "open"; }
   for (const P of day.parlays){
     if (P.res && P.res !== "open") continue;
     let open = false, lost = false, d = 1;
@@ -235,6 +236,25 @@ function run(replay){
           for (const c of cands) legLog.push({d: today, id: c.id, lg: c.lg, t: c.t, n: c.n, k: c.k, l: c.l, sd: c.sd, g: statGroup(c.k), p: c.p}); }
       }
     }
+  }
+  // swap pool: the other legs the model likes today, so users can swap a leg or build Overs-only / Unders-only cards on the site.
+  // Refreshed with current lines until each game starts, then frozen and graded. Kept for today and yesterday only.
+  if (!replay){
+    const live = days[today];
+    if (live && !live.replay){
+      M.prep(); const now = Date.now();
+      const up = [...nbaIds(today), ...nflIdsOn(today)].filter(id => { const g = D.slate[id] || D.nfl_slate[id]; return g && g.status === "scheduled" && Date.parse(g.start) > now; });
+      if (up.length){
+        const fresh = candidates(up, id => D.slate[id] || D.nfl_slate[id], learn(legLog)).filter(c => c.pa >= MIN_P).sort((a, b) => b.pa - a.pa);
+        const per = {}, slim = [];
+        for (const c of fresh){ const k = c.id + c.sd; if ((per[k] = (per[k] || 0) + 1) > 25) continue;
+          slim.push({id:c.id, lg:c.lg, t:c.t, n:c.n, k:c.k, lbl:c.lbl, l:c.l, sd:c.sd, o:c.o, bk:c.bk, p:c.pa, ev:c.ev, opp:c.opp}); }
+        live.pool = [...(live.pool || []).filter(l => !up.includes(l.id)), ...slim];
+        grade(live);
+      }
+    }
+    const yday = ET(Date.now() - 864e5);
+    for (const [k, d] of Object.entries(days)) if (d.pool && k !== today && k !== yday) delete d.pool;
   }
   const {rec, cal} = summarize(days, legLog);
   const out = {updated: new Date().toISOString(), stake: STAKE, sgpHaircut: SGP_HAIRCUT, rec, cal, days};
