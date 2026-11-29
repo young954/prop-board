@@ -86,3 +86,7 @@ No JSON contracts changed. The page reads the existing `status.json` `errors` li
   the same recipe as the lab. **⇄ Swap** on any open leg lists up to 6 alternatives (other games for one-per-game parlays, the same
   game for Same game); price, chance and payout recalc. Edits are saved on the device (`pb-pl-edits`), with Reset.
 - Swaps and side views are the user's own versions; the mock record always uses the locked card.
+
+## Parlay Lab log
+
+- 2026-11-29 (day 1): grading fix: once a parlay lost early, its other legs were never graded (4 of 16 Nov 28 legs stuck "open" on final games). Settled parlays now keep grading their open legs; records and P/L unchanged, legs-hit counts now complete (live 9/16). Backtest unchanged (40-104, +$408 fresh replay). No setting changes: only 1 live day (323 graded legs, all NBA, one slate), too little to tune on.

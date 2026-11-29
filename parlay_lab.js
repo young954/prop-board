@@ -150,7 +150,8 @@ function legResult(l){
 function grade(day){
   for (const l of day.pool || []){ if (l.r && l.r !== "open") continue; const r = legResult(l); l.r = r || "open"; }
   for (const P of day.parlays){
-    if (P.res && P.res !== "open") continue;
+    // a parlay settled early (one leg lost) still gets its other legs graded as their games finish
+    if (P.res && P.res !== "open"){ for (const l of P.legs) if (!l.r || l.r === "open"){ const r = legResult(l); l.r = r || "open"; } continue; }
     let open = false, lost = false, d = 1;
     for (const l of P.legs){ const r = legResult(l); l.r = r || "open"; if (!r) open = true; else if (r === "loss") lost = true; else if (r === "win") d *= M.dec(l.o); }
     if (lost){ P.res = "loss"; P.pl = -STAKE; }
