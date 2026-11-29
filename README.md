@@ -90,3 +90,16 @@ No JSON contracts changed. The page reads the existing `status.json` `errors` li
 ## Parlay Lab log
 
 - 2026-11-29 (day 1): grading fix: once a parlay lost early, its other legs were never graded (4 of 16 Nov 28 legs stuck "open" on final games). Settled parlays now keep grading their open legs; records and P/L unchanged, legs-hit counts now complete (live 9/16). Backtest unchanged (40-104, +$408 fresh replay). No setting changes: only 1 live day (323 graded legs, all NBA, one slate), too little to tune on.
+
+## Nov 29, 2026: run defense (NFL) and teammate out (NBA)
+
+- **Run defense (NFL tab, "Run D" chip)**: every defense ranked by how many rushing yards running backs gain against it compared
+  with what those same offenses usually gain (this season, only weeks before the one being scored). Tough = top 8, soft = bottom 8.
+  Backtest weeks 4-12 (303 RB games): backs ran for 12% under their own average vs a top-8 run D and 21% over vs a bottom-8 one.
+- **Edge Finder**: running backs' Rush yds / Carries props now use the run defense (60% of the gap, shrunk for games played,
+  capped ±12%, half for carries) instead of the defense-vs-position bump, and each card shows a Tough / Average / Soft run D tag.
+- **When a teammate is out (NBA tab, "Teammate out" chip)**: for each rotation player (20+ min) listed Out/Doubtful on the Edge
+  Finder's day, each teammate's minutes, points, rebounds, assists, 3s and PRA in the games he missed vs games they played together,
+  plus tonight's posted lines and how often they went over without him. Edge Finder cards also show the split for out teammates.
+- The split does **not** move the score: fed into the projection it didn't beat the existing teammate-out estimate in the
+  Nov 8-28 backtest (Brier 0.24279 vs 0.24274 on 11,386 props). `WW_ON` in index.html re-enables it for a later re-test.

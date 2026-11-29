@@ -1391,6 +1391,10 @@ function build(){
   // the Prop Edge Finder section is added after load: give it a chip, just before Game odds
   const pe = p.querySelector(":scope > section[id^='pe-']"), list = targets[p.id] || (targets[p.id] = []);
   if (pe && !list.some(t => t.id === pe.id)){ const i = list.findIndex(t => t.label === "Game odds"); list.splice(i < 0 ? list.length : i, 0, {id: pe.id, label: "Edge Finder"}); }
+  const tm = p.querySelector(":scope > section#tmo-nba");
+  if (tm && !list.some(t => t.id === tm.id)){ const i = list.findIndex(t => t.label === "Injuries"); list.splice(i < 0 ? list.length : i, 0, {id: tm.id, label: "Teammate out"}); }
+  const rd = p.querySelector(":scope > section#rund-nfl");
+  if (rd && !list.some(t => t.id === rd.id)){ const i = list.findIndex(t => t.label === "DvP"); list.splice(i < 0 ? list.length : i + 1, 0, {id: rd.id, label: "Run D"}); }
   chips.innerHTML = (targets[p.id] || []).map(t => `<a href="#${t.id}" data-id="${t.id}">${t.label}</a>`).join("");
   chips.querySelectorAll("a").forEach(a => a.onclick = e => { e.preventDefault(); go(a.dataset.id); });
   spy();
@@ -2452,6 +2456,9 @@ health(); setInterval(health, 120000);
 .pe-proj,.pe-mk{margin:6px 0 0;line-height:1.45}
 .pe-tags{display:flex;flex-wrap:wrap;gap:5px}.pe-tag{font:700 10.5px var(--mono);padding:1px 6px;border-radius:4px;background:var(--warn-soft);color:var(--warn)}
 .pe-tag.hi{background:var(--hit-soft);color:var(--hit)}
+.pe-ww{font-size:12.5px;color:var(--muted);border-left:3px solid var(--court);padding:2px 0 2px 8px}.pe-ww b{color:var(--ink)}
+.tmo-t{width:100%;border-collapse:collapse;font-size:12.5px}.tmo-t th,.tmo-t td{padding:4px 6px;text-align:right;border-top:1px dashed var(--line);white-space:nowrap}.tmo-t th:first-child,.tmo-t td:first-child{text-align:left;white-space:normal}.tmo-t th{color:var(--muted);font-weight:700;font-size:11px}.tmo-t .up{color:var(--hit);font-weight:700}.tmo-t .dn{color:var(--miss);font-weight:700}.tmo-ln{font-size:12px;color:var(--muted);text-align:left!important;white-space:normal!important;border-top:0!important;padding-top:0!important}.tmo-ln .up{color:var(--hit)}.tmo-ln .dn{color:var(--miss)}
+.pe-tag.rund{background:var(--line);color:var(--muted)}.pe-tag.rund.tough{background:var(--miss-soft);color:var(--miss)}.pe-tag.rund.soft{background:var(--hit-soft);color:var(--hit)}
 .pe-shop{display:flex;flex-wrap:wrap;gap:5px;font:600 11px var(--mono);color:var(--muted)}.pe-shop span{padding:1px 6px;border:1px solid var(--line,#333);border-radius:4px}.pe-shop .best{color:var(--hit);border-color:var(--hit)}
 .pe-hits{display:flex;align-items:center;gap:6px;font:700 12px var(--mono)}.pe-hits span{display:flex;flex-direction:column;align-items:center;min-width:46px;padding:2px 6px;border-radius:6px;background:rgba(255,255,255,.05)}.pe-hits small{font-size:9.5px;font-weight:600;color:var(--muted);letter-spacing:.04em}.pe-hits .g{color:var(--hit);background:var(--hit-soft)}.pe-hits .r{color:var(--miss,#ff5d5d);background:rgba(255,93,93,.1)}.pe-hits em{font-style:normal;font-weight:500;font-size:11px;color:var(--muted)}
 .pe-rec{margin:10px 0;padding:10px 12px;border-radius:10px;background:rgba(255,255,255,.04);font-size:13px;color:var(--muted)}.pe-rec b{color:var(--ink)}.pe-rec .up{color:var(--hit)}.pe-rec .dn{color:var(--miss,#ff5d5d)}
@@ -2528,10 +2535,63 @@ function prep(){
   NBA_LOG = {}; GAME_OF = new Map();
   const gs = Object.values(D.games || {}).filter(g => g && g.players).sort((a, b) => String(a.date) < String(b.date) ? -1 : 1);
   for (const g of gs) for (const p of g.players){ if (!(p.min >= 5)) continue; (NBA_LOG[norm(p.n) + "|" + p.t] ||= []).push(p); GAME_OF.set(p, g); }
-  NFL_P = {};
+  NFL_P = {}; RUND = {}; WWC = new Map();
   for (const [t, d] of Object.entries(D.nfl_teams || {})) for (const p of Object.values((d && d.players) || {})) NFL_P[norm(p.n) + "|" + t] = p;
 }
 const outRows = (id, team) => (((D.injuries || {})[id] || {}).rows || []).filter(r => r[0] === team && /^(out|doubtful|injured reserve)/i.test(r[4] || ""));
+/* ---- NFL run defense: how many rushing yards running backs gain against each defense compared with what those same
+   offenses usually gain (this season, only games before the week being scored, so a replay never sees the future).
+   Backtest, weeks 4-12 of 2026 (303 RB games, 25+ rush yds/gm, each defense ranked on earlier weeks only): vs the 8 toughest run
+   defenses RBs ran for 12% under their own average; vs the 8 softest, 21% over; carries moved much less (-4% / +12%). ---- */
+const RUN_W = 0.6;         // share of the defense's yards-vs-usual gap passed on to the projection (books price some of it in)
+const RUN_CAP = 0.12;      // run defense can move a rushing projection at most 12%
+const RUN_MIN_G = 3;       // a defense needs 3+ games before it is ranked
+const ordn = n => n + (n % 100 >= 11 && n % 100 <= 13 ? "th" : ({1:"st", 2:"nd", 3:"rd"})[n % 10] || "th");
+let RUND = {};
+function runDef(week){
+  week = +week || 99; if (RUND[week]) return RUND[week];
+  const off = {}, opp = {};
+  for (const [t, d] of Object.entries(D.nfl_teams || {})) for (const p of Object.values((d && d.players) || {})){
+    if (!/^(RB|FB)$/.test(p.pos || "")) continue;
+    for (const r of p.logs || []){
+      if (String(r[16]) !== "2026" || !(r[0] < week)) continue;
+      const o = off[t] ||= {}, x = o[r[0]] ||= {y:0, c:0}; x.y += r[9]; x.c += r[8]; opp[t + "|" + r[0]] = r[1];
+    }
+  }
+  const per = {};
+  for (const [k, def] of Object.entries(opp)){
+    const [O, w] = k.split("|"), others = Object.entries(off[O]).filter(([ww]) => ww !== w).map(([, v]) => v.y);
+    if (!others.length) continue;
+    const q = per[def] ||= {d:[], y:0, c:0}; q.d.push(off[O][w].y - mean(others)); q.y += off[O][w].y; q.c += off[O][w].c;
+  }
+  const avgs = Object.values(off).map(o => mean(Object.values(o).map(x => x.y))).filter(v => v > 0), lgAvg = avgs.length ? mean(avgs) : 95;
+  const list = Object.entries(per).filter(([, q]) => q.d.length >= RUN_MIN_G)
+    .map(([t, q]) => ({t, adj: mean(q.d), g: q.d.length, ypg: q.y / q.d.length, ypc: q.c ? q.y / q.c : 0})).sort((a, b) => a.adj - b.adj);
+  const tiered = list.length >= 24;
+  list.forEach((x, i) => { x.rank = i + 1; x.tier = !tiered ? "avg" : i < 8 ? "tough" : i >= list.length - 8 ? "soft" : "avg"; });
+  return RUND[week] = {lg: lgAvg, n: list.length, list, by: Object.fromEntries(list.map(x => [x.t, x]))};
+}
+const runLine = (x, n) => `${ordn(x.rank)} of ${n} vs the run: RBs gain ${Math.round(Math.abs(x.adj))} ${x.adj < 0 ? "fewer" : "more"} rush yds than they usually do (${f1(x.ypg)} RB rush yds/gm allowed, ${x.ypc.toFixed(1)} per carry, ${x.g} games)`;
+/* ---- NBA with / without: what a player actually did this season in games a teammate missed, vs games they both played.
+   Only games after the teammate's first game for this team count, so a trade doesn't pass for an absence. ---- */
+/* Backtest Nov 8-28 (11,386 graded props): feeding the real split into the projection did not beat the generic estimate
+   (Brier 0.24279 vs 0.24274; shrink 5/10/20 games all within noise), so the split is shown on cards and in "When a teammate
+   is out" but does not move the score. Flip WW_ON to re-test as more games come in. */
+let WW_ON = false;
+let WW_K = 5;            // games without him needed to trust the real split as much as the generic estimate
+let WWC = new Map();
+function withWithout(team, name, mate){
+  const k = team + "|" + norm(name) + "|" + norm(mate); if (WWC.has(k)) return WWC.get(k);
+  const L = NBA_LOG[norm(name) + "|" + team] || [], Mt = NBA_LOG[norm(mate) + "|" + team] || [];
+  let out = null;
+  if (L.length && Mt.length){
+    const g0 = GAME_OF.get(Mt[0]), fd = g0 ? String(g0.date || "") : "", w = [], wo = [];
+    for (const p of L){ const g = GAME_OF.get(p); if (!g || String(g.date || "") < fd) continue;
+      (g.players.some(q => q.t === team && norm(q.n) === norm(mate) && q.min > 0) ? w : wo).push(p); }
+    out = {w, wo};
+  }
+  WWC.set(k, out); return out;
+}
 const statusOf = (id, team, name) => { const r = (((D.injuries || {})[id] || {}).rows || []).find(r => r[0] === team && norm(r[1]) === norm(name)); return r ? {st: r[4] || "", why: r[3] || ""} : null; };
 
 function dvpBump(lg, key, text){
@@ -2554,7 +2614,7 @@ function evaluate(lg, id, g, row){
   const opp = g.away === team ? g.home : g.away;
   const st = statusOf(id, team, name);
   if (st && /^(out|doubtful|injured reserve)/i.test(st.st)) return {skip:1};
-  let all, h2h = [], minutes = null, wk = null;
+  let all, h2h = [], minutes = null, wk = null, pos = "", runD = null;
   if (lg === "nba"){
     all = NBA_LOG[norm(name) + "|" + team]; if (!all) return {skip:1};
     const hd = (D.h2h || {})[team], hk = hd && Object.keys(hd.players || {}).find(k => norm(k) === norm(name));
@@ -2562,7 +2622,7 @@ function evaluate(lg, id, g, row){
     minutes = all.map(p => p.min);
   } else {
     const p = NFL_P[norm(name) + "|" + team]; if (!p) return {skip:1};
-    all = p.logs || []; h2h = p.h2hOpp === opp ? (p.h2h || []) : [];
+    all = p.logs || []; h2h = p.h2hOpp === opp ? (p.h2h || []) : []; pos = String(p.pos || "");
     const wi = M.work[key]; if (wi != null) wk = all.map(x => x[wi]);
   }
   const vals = all.map(S.f), n = vals.length; if (n < 3) return {skip:1};
@@ -2589,6 +2649,16 @@ function evaluate(lg, id, g, row){
   if (h2h.length >= 2){ const hv = h2h.map(S.f), hm = mean(hv); mu2 = (1 - W_H2H) * mu2 + W_H2H * hm; mdet.push(`${h2h.length} games vs ${opp} last year avg ${f1(hm)}`); }
   const dv = lg === "nba" ? ((D.dvp || {})[id] || {}).rows : ((D.nfl_dvp || {})[id] || {}).rows;
   let dvDone = false;
+  /* NFL run defense (running backs' rushing props): replaces the defense-vs-position bump for these, so it is never counted twice */
+  if (lg === "nfl" && (key === "ryd" || key === "car") && /^(RB|FB)$/.test(pos)){
+    const R = runDef(g.week), x = R.by[opp];
+    if (x){
+      const f = Math.max(-RUN_CAP, Math.min(RUN_CAP, RUN_W * (key === "car" ? .5 : 1) * (x.adj / R.lg) * x.g / (x.g + 4)));
+      mu2 *= 1 + f; dvDone = true;
+      runD = {t: opp, rank: x.rank, n: R.n, tier: x.tier, f};
+      mdet.push(`${opp} run defense ${x.tier === "tough" ? "(tough) " : x.tier === "soft" ? "(soft) " : ""}${runLine(x, R.n)}: ${f >= 0 ? "+" : ""}${f1(f * 100)}% to the projection`);
+    }
+  }
   for (const r of dv || []){
     if (r[0] === team) continue;
     const named = lg === "nba" ? (r[4] || []).some(x => norm(x) === norm(name)) : norm(String(r[3] || "")).split(/ +/).includes(norm(name).split(" ").pop());
@@ -2605,7 +2675,7 @@ function evaluate(lg, id, g, row){
         lg === "nba" ? `${f1(w5)} min last 3 vs ${f1(wS)} season` : `${f1(w5)} ${key.startsWith("rec") ? "targets" : key === "pyd" || key === "cmp" ? "attempts" : "carries"} last 3 vs ${f1(wS)} season`, P(mu * f), mu * f); } }
   /* 4. teammates out */
   const outs = outRows(id, team).filter(r => norm(r[1]) !== norm(name));
-  let bump = 0, fresh = 0; const who = [];
+  let bump = 0, fresh = 0; const who = [], ww = [];
   // NBA: only the part of an absence his recent games haven't already shown counts (a teammate out for weeks is already
   // in the logs). Two or more regular starters newly out together is a shock the logs can't see, so the cap opens up.
   const last5 = lg === "nba" ? all.slice(-5) : [];
@@ -2614,9 +2684,20 @@ function evaluate(lg, id, g, row){
       const L = NBA_LOG[norm(r[1]) + "|" + team]; if (!L || L.length < 3) continue;
       const mn = mean(L.map(p => p.min)); if (mn < 15) continue;
       const played = last5.length ? last5.filter(p => { const g = GAME_OF.get(p); return g && g.players.some(q => q.t === team && norm(q.n) === norm(r[1]) && q.min > 0); }).length / last5.length : 1;
+      const pts = mean(L.map(p => p.pts)), est = (/^(pts|pr|pa|pra)$/.test(key) ? .0025 : .0012) * pts;
+      const sp = withWithout(team, name, r[1]);
+      let real = null;
+      if (sp && sp.wo.length >= 2 && sp.w.length >= 3){
+        const a = mean(sp.wo.map(S.f)), b = mean(sp.w.map(S.f));
+        real = {mate: r[1], n: sp.wo.length, nw: sp.w.length, a, b, hit: sp.wo.filter(p => S.f(p) > line).length, min: mean(sp.wo.map(p => p.min)), minw: mean(sp.w.map(p => p.min))};
+        ww.push(real);
+      }
       if (played <= 0) continue;
       if (mn >= 26 && played >= .6) fresh++;
-      const pts = mean(L.map(p => p.pts)); bump += (/^(pts|pr|pa|pra)$/.test(key) ? .0025 : .0012) * pts * played; who.push(`${r[1]} (${f1(pts)} ppg${played < 1 ? ", partly in his recent games already" : ""})`);
+      let eff = est, how = `${f1(pts)} ppg`;
+      if (WW_ON && real && real.n >= 3 && real.b > 0){ const s = real.n / (real.n + WW_K); eff = s * (real.a / real.b - 1) + (1 - s) * est;
+        how = `${real.n} games without him: ${f1(real.a)} ${S.l.toLowerCase()} vs ${f1(real.b)} with him`; }
+      bump += eff * played; who.push(`${r[1]} (${how}${played < 1 ? ", partly in his recent games already" : ""})`);
     } else {
       const q = NFL_P[norm(r[1]) + "|" + team]; if (!q) continue; const L = q.logs || []; if (L.length < 3) continue;
       const pos = String(r[2] || "").toUpperCase();
@@ -2624,8 +2705,8 @@ function evaluate(lg, id, g, row){
       else if (/^(ryd|car)$/.test(key) && pos === "RB"){ const c = mean(L.map(x => x[8])); if (c >= 5){ bump += .012 * c; who.push(`${r[1]} (${f1(c)} car/g)`); } }
     }
   }
-  bump = Math.min(fresh >= 2 ? SHOCK_CAP : INJ_CAP, bump);
-  if (bump >= .01) push("Teammates out", `${who.join(", ")} out${fresh >= 2 ? " together for the first time lately (bigger role tonight)" : ""}: +${Math.round(bump * 1000) / 10}% to the projection`, P(mu * (1 + bump)), mu * (1 + bump));
+  bump = Math.max(-INJ_CAP, Math.min(fresh >= 2 ? SHOCK_CAP : INJ_CAP, bump));
+  if (Math.abs(bump) >= .01) push("Teammates out", `${who.join(", ")} out${fresh >= 2 ? " together for the first time lately (bigger role tonight)" : ""}: ${bump > 0 ? "+" : ""}${Math.round(bump * 1000) / 10}% to the projection`, P(mu * (1 + bump)), mu * (1 + bump));
   /* shrink toward the market when there is little data */
   const modelP = p, s = n / (n + K_SHRINK);
   const raw = baseP - pm;                       // season baseline vs market
@@ -2671,7 +2752,7 @@ function evaluate(lg, id, g, row){
   const lineMove = oLine != null && oLine !== line ? `Line moved ${oLine} → ${line}` : "";
   return {id, lg, team, name, opp, key, label:S.l, line, side: under ? "UNDER" : "OVER", price, src, edge: edge * 100, pSide, pmSide, ev, n,
     score: Math.max(0, Math.min(99, Math.round(50 + ev * 100 * 2.5 + (conf - 1) * 2 - (noBook ? 15 : 0)))), conf: Math.max(0, conf), bestBk, shop, hits, noBook, steps: rows.map(r => ({...r, d: r.d * dir * 100})),
-    mu0, mu, tags, lineMove, start: g.start, sd: sd0};
+    mu0, mu, tags, lineMove, start: g.start, sd: sd0, runD, ww};
 }
 
 const rowsOf = doc => {   // a Kalshi row is dropped when a sportsbook already has that player and stat (names differ by accents)
@@ -2741,8 +2822,9 @@ function card(r){
     <div class="pe-pick"><span class="sd">${r.side}</span><b>${r.line}</b> ${esc(r.label)}<span class="od">${ml(r.price)}</span><span class="sr">${esc(r.bestBk ? "best at " + r.bestBk : r.src || "")}</span></div>
     ${r.shop && r.shop.length > 1 ? `<div class="pe-shop">${r.shop.map(([b, q], i) => `<span class="${i ? "" : "best"}">${esc(b)} ${ml(q)}</span>`).join("")}</div>` : ""}
     <div class="pe-hits">${[["L5", r.hits.l5], ["L10", r.hits.l10], ["Season", r.hits.s]].map(([t, h]) => { const q = h[1] ? h[0] / h[1] : 0, sq = r.side === "OVER" ? q : 1 - q; return `<span class="${sq >= .6 ? "g" : sq <= .4 ? "r" : ""}"><small>${t}</small>${r.side === "OVER" ? h[0] : h[1] - h[0]}/${h[1]}</span>`; }).join("")}<em>${r.side === "OVER" ? "over" : "under"} ${r.line}</em></div>
+    ${(r.ww || []).map(w => `<div class="pe-ww"><b>Without ${esc(w.mate)}</b> (out): ${f1(w.a)} ${esc(r.label.toLowerCase())} in ${w.n} game${w.n > 1 ? "s" : ""}, over ${r.line} in ${w.hit}/${w.n} · with him ${f1(w.b)} (${w.nw} games) · ${f1(w.min)} min vs ${f1(w.minw)}${w.n < 3 ? " · small sample" : ""}</div>`).join("")}
     <div class="pe-sum">Model <b>${Math.round(r.pSide * 100)}%</b> vs price <b>${Math.round(r.pmSide * 100)}%</b> · edge <b>${r.edge > 0 ? "+" : ""}${f1(r.edge)} pts</b> · EV <b>${r.ev >= 0 ? "+" : ""}${f1(r.ev * 100)}%</b> per $1</div>
-    <div class="pe-tags"><span class="pe-tag ${r.conf === 2 ? "hi" : ""}">${CONF[r.conf]} confidence · ${r.n} games</span>${r.tags.map(t => `<span class="pe-tag">${esc(t)}</span>`).join("")}${r.lineMove ? `<span class="pe-tag">${esc(r.lineMove)}</span>` : ""}</div>
+    <div class="pe-tags"><span class="pe-tag ${r.conf === 2 ? "hi" : ""}">${CONF[r.conf]} confidence · ${r.n} games</span>${r.tags.map(t => `<span class="pe-tag">${esc(t)}</span>`).join("")}${r.lineMove ? `<span class="pe-tag">${esc(r.lineMove)}</span>` : ""}${r.runD ? `<span class="pe-tag rund ${r.runD.tier}" title="${esc(r.runD.t)} ranks ${r.runD.rank} of ${r.runD.n} at holding running backs under their usual rushing yards">${r.runD.tier === "tough" ? "Tough" : r.runD.tier === "soft" ? "Soft" : "Average"} run D · ${esc(r.runD.t)} #${r.runD.rank}</span>` : ""}</div>
     <ul class="pe-why">${top.length ? top.map(why).join("") : `<li><span class="muted">No single factor stands out; the model is close to the market price.</span></li>`}</ul>
     <details><summary>Full breakdown</summary>
       <ul class="pe-why" style="margin-top:6px">${r.steps.map(why).join("")}</ul>
@@ -2770,7 +2852,7 @@ function view(lg){
   el.innerHTML = `<h2 id="pe-h-${lg}">Prop Edge Finder <small>Every upcoming posted prop scored against its price. The score comes from a stated projection, never a “lock” label — open any card to see each reason and its size</small></h2>
     <details class="pe-how"><summary>How the score works</summary><ol>
       <li><b>Start from the market.</b> The over/under prices give a chance with the book's margin removed.</li>
-      <li><b>Project the stat.</b> Season average (pulled toward the posted line while the sample is small: the line counts as ${K_PRIOR} games), then ${Math.round(W_FORM * 100)}% weight on the last 5 games, ${Math.round(W_H2H * 100)}% on last year's games against this opponent (2+ games), and a bump if the defense-vs-position sheet names him for that stat (+1% to +6%).</li>
+      <li><b>Project the stat.</b> Season average (pulled toward the posted line while the sample is small: the line counts as ${K_PRIOR} games), then ${Math.round(W_FORM * 100)}% weight on the last 5 games, ${Math.round(W_H2H * 100)}% on last year's games against this opponent (2+ games), and a bump if the defense-vs-position sheet names him for that stat (+1% to +6%). <b>NFL running backs' rushing props</b> use the run defense instead: how many rushing yards backs gain against that defense compared with what those same offenses usually gain (up to ±${RUN_CAP * 100}%, half that for carries). Tough run D = the 8 best, soft = the 8 worst.</li>
       <li><b>Adjust for role.</b> Minutes or touches trend over the last 3 games (capped ±${WK_CAP * 100}%), and teammates listed out who normally carry scoring or targets (capped +${INJ_CAP * 100}%).</li>
       <li><b>Turn it into a chance.</b> Counting stats use a Poisson curve; points and yards use a normal curve spread from his own game-to-game swings.</li>
       <li><b>Trust it in proportion to the data.</b> With n games, the model's gap from the market is multiplied by n ÷ (n + ${K_SHRINK}). Early in the season this keeps scores close to the market.</li>
@@ -2782,7 +2864,73 @@ function view(lg){
     ${bar}${body}
     <p class="pe-foot">${asof ? `Lines as of ${esc(asof)}. ` : ""}Form data: this season's box scores.${SKIP[lg] ? ` ${SKIP[lg]} props skipped (player out, line far from his usual output, lopsided price, or fewer than 3 games of history).` : ""}${loadErr ? ` Some feeds failed: ${esc(loadErr)}.` : ""}</p>`;
 }
-const renderAll = () => { view("nba"); view("nfl"); };
+/* ---- NFL run defense board: every defense this week, tough or soft against the run, and the backs facing it ---- */
+function runView(){
+  const anchor = $("n-dh"), host = anchor && anchor.closest("section"); if (!host) return;
+  let el = $("rund-nfl");
+  if (!el){ el = document.createElement("section"); el.id = "rund-nfl"; el.className = "x-sec"; el.setAttribute("aria-labelledby", "rund-h"); host.parentNode.insertBefore(el, host.nextSibling); if (window.PB_chips) window.PB_chips(); }
+  const wkNow = String((D.status || {}).nfl_week || ""), sl = D.nfl_slate || {};
+  const wk = Object.entries(sl).filter(([, g]) => String(g.week) === wkNow).sort((a, b) => String(a[1].start) < String(b[1].start) ? -1 : 1);
+  const left = wk.filter(([, g]) => g.status !== "final"), games = left.length ? left : wk;   // games still to finish first; the whole week once it is over
+  const R = runDef(+wkNow || 99);
+  const head = `<h2 id="rund-h">Run defense <small>Which defenses shut down running backs and which ones get run over. Ranked by how many rushing yards backs gain against each defense compared with what those same offenses usually gain, this season (1 = toughest). Tough = top 8, soft = bottom 8. Running backs' rushing props in the Edge Finder are adjusted by this.</small></h2>`;
+  if (!R.n || !games.length){ el.innerHTML = head + `<p class="muted">Not enough games yet to rank run defenses.</p>`; return; }
+  const lbl = x => x.tier === "tough" ? "Tough" : x.tier === "soft" ? "Soft" : "Average";
+  const backs = (id, O) => Object.values(((D.nfl_teams || {})[O] || {}).players || {}).filter(p => /^(RB|FB)$/.test(p.pos || ""))
+    .map(p => { const L = (p.logs || []).filter(r => String(r[16]) === "2026"); return {n: p.n, c: L.length ? mean(L.map(r => r[8])) : 0, y: L.length ? mean(L.map(r => r[9])) : 0}; })
+    .filter(p => p.c >= 5 && !(statusOf(id, O, p.n) && /^(out|doubtful|injured reserve)/i.test(statusOf(id, O, p.n).st))).sort((a, b) => b.c - a.c).slice(0, 2);
+  const side = (id, def, O) => { const x = R.by[def]; if (!x) return "";
+    const bk = backs(id, O);
+    return `<div class="dvr"><span class="pp">${esc(def)} D</span><span><span class="pe-tag rund ${x.tier}">${lbl(x)} run D · #${x.rank}</span> <span class="tx">${esc(runLine(x, R.n))}</span>${bk.length ? `<br><span class="tg2">${bk.map(b => `${esc(b.n)} (${esc(O)}, ${f1(b.y)} rush yds/gm)`).join(" / ")}${x.tier === "tough" ? ": rushing Overs are harder here" : x.tier === "soft" ? ": rushing Overs set up well" : ""}</span>` : ""}</span></div>`; };
+  const cards = games.map(([id, g]) => `<div class="dv"><h3>${esc(g.away)} @ ${esc(g.home)}</h3>${side(id, g.home, g.away)}${side(id, g.away, g.home)}</div>`).join("");
+  const all = R.list.map(x => `<span class="pe-tag rund ${x.tier}" title="${esc(runLine(x, R.n))}">#${x.rank} ${esc(x.t)} ${x.adj > 0 ? "+" : ""}${Math.round(x.adj)}</span>`).join(" ");
+  el.innerHTML = head + `<div class="dvpg">${cards}</div><details class="pe-how"><summary>All ${R.n} defenses, toughest to softest</summary><p class="pe-tags" style="margin-top:8px">${all}</p><p class="muted">The number is rushing yards backs gain per game against that defense compared with their own usual output (minus = held under). In this season's games, backs facing a top-8 run defense ran for about 12% under their average, and about 21% over it against a bottom-8 one.</p></details>`;
+}
+/* ---- NBA "When a teammate is out": for each player out tonight, how his teammates' numbers changed in the games he missed ---- */
+function tmoView(){
+  const anchor = $("x-inj-h"), host = anchor && anchor.closest("section"); if (!host) return;
+  let el = $("tmo-nba");
+  if (!el){ el = document.createElement("section"); el.id = "tmo-nba"; el.className = "x-sec"; el.setAttribute("aria-labelledby", "tmo-h"); host.parentNode.insertBefore(el, host); if (window.PB_chips) window.PB_chips(); }
+  const day = ST.nba.day || new Date().toLocaleDateString("en-CA", {timeZone:"America/New_York"});
+  const sl = D.slate || {}, ids = Object.keys(sl).filter(id => id.slice(0, 10) === day && sl[id].status === "scheduled").sort();
+  const head = `<h2 id="tmo-h">When a teammate is out <small>Tonight's players listed Out or Doubtful, and what each teammate actually did this season in the games that player missed, next to the games they played together. Tonight's posted line is shown where there is one.</small></h2>`;
+  const ST4 = [["min", "Min", p => p.min], ["pts", "Pts", p => p.pts], ["reb", "Reb", p => p.reb], ["ast", "Ast", p => p.ast], ["tp", "3PM", p => p.tp], ["pra", "PRA", p => p.pts + p.reb + p.ast]];
+  const cards = [];
+  for (const id of ids) for (const team of [sl[id].away, sl[id].home]){
+    const outs = outRows(id, team);
+    for (const r of outs){
+      const L = NBA_LOG[norm(r[1]) + "|" + team]; if (!L || L.length < 3) continue;
+      const mn = mean(L.map(p => p.min)); if (mn < 20) continue;
+      const last = L[L.length - 1], lg = GAME_OF.get(last), lastD = lg ? String(lg.date) : "";
+      const mates = [...new Set(Object.keys(NBA_LOG).filter(k => k.endsWith("|" + team)))].map(k => NBA_LOG[k]).filter(x => x.length >= 3 && norm(x[0].n) !== norm(r[1]));
+      const rows = [];
+      for (const ML of mates){
+        const nm = ML[ML.length - 1].n; if (outs.some(o => norm(o[1]) === norm(nm))) continue;
+        if (mean(ML.map(p => p.min)) < 15) continue;
+        const sp = withWithout(team, nm, r[1]); if (!sp || sp.wo.length < 2 || sp.w.length < 3) continue;
+        const d = ST4.map(([k, , f]) => [k, mean(sp.wo.map(f)), mean(sp.w.map(f))]);
+        rows.push({nm, n: sp.wo.length, nw: sp.w.length, d, sp, swing: d.find(x => x[0] === "pra")[1] - d.find(x => x[0] === "pra")[2]});
+      }
+      if (!rows.length) continue;
+      rows.sort((a, b) => Math.abs(b.swing) - Math.abs(a.swing));
+      const props = rowsOf((D.props || {})[id] || {});
+      const body = rows.slice(0, 5).map(x => {
+        const cells = x.d.map(([k, a, b]) => { const dd = a - b, big = Math.abs(dd) >= (k === "min" || k === "pts" || k === "pra" ? 2 : 1);
+          return `<td title="${f1(a)} without, ${f1(b)} with"><span class="${big ? (dd > 0 ? "up" : "dn") : ""}">${f1(a)}</span><br><small class="muted">${dd > 0 ? "+" : ""}${f1(dd)}</small></td>`; }).join("");
+        const SH = {pts:"Pts", reb:"Reb", ast:"Ast", tp:"3PM", pra:"PRA"};
+        const lines = props.filter(p => p[0] === team && norm(p[1]) === norm(x.nm) && SH[p[2]]).map(p => {
+          const f = MODEL.nba.stats[p[2]].f, h = x.sp.wo.filter(q => f(q) > p[3]).length;
+          return `${SH[p[2]]} ${p[3]}: <b class="${h / x.n >= .7 ? "up" : h / x.n <= .3 ? "dn" : ""}">${h}/${x.n}</b> over`; });
+        return `<tr><td><b>${esc(x.nm)}</b><br><small class="muted">${x.n} without${x.n < 3 ? " (small)" : ""} / ${x.nw} with</small></td>${cells}</tr>${lines.length ? `<tr class="tmo-lr"><td colspan="7" class="tmo-ln">Tonight's lines, without him: ${lines.join(" · ")}</td></tr>` : ""}`; }).join("");
+      cards.push(`<div class="dv"><h3>${esc(r[1])} <small class="muted" style="font-size:12px;text-transform:none">${esc(team)} · ${esc(r[4] || "")}${r[3] ? " · " + esc(r[3]) : ""}</small></h3>
+        <p class="muted" style="margin:0;font-size:12px">${f1(mn)} min, ${f1(mean(L.map(p => p.pts)))} pts a game when he plays. Last played ${esc(lastD)}. Without him (top number) vs with him (change underneath):</p>
+        <div style="overflow-x:auto"><table class="tmo-t"><thead><tr><th>Teammate</th>${ST4.map(x => `<th>${x[1]}</th>`).join("")}</tr></thead><tbody>${body}</tbody></table></div></div>`);
+    }
+  }
+  el.innerHTML = head + (cards.length ? `<div class="dvpg">${cards.join("")}</div><p class="pe-foot">Games count only after the missing player's first game for this team. Two to four games is a small sample: treat it as a lean, not a lock. In the backtest, this split alone did not beat the books, so the Edge Finder score still uses its own teammate-out estimate.</p>`
+    : `<p class="muted">No regular rotation player (20+ min) is listed Out or Doubtful for ${esc(day)} with enough games missed to compare yet.</p>`);
+}
+const renderAll = () => { view("nba"); view("nfl"); try { runView(); } catch (e) { console.error(e); } try { tmoView(); } catch (e) { console.error(e); } };
 function mount(lg){
   if ($("pe-" + lg)) return;
   const a = $(lg === "nba" ? "x-mkt-h" : "xn-mkt-h"), sec = a && a.closest("section"); if (!sec) return;
@@ -2800,7 +2948,7 @@ document.addEventListener("click", e => {
 document.addEventListener("change", e => {
   const m = /^pe-([dsm])-(nba|nfl)$/.exec(e.target.id || ""); if (!m) return;
   const s = ST[m[2]]; if (m[1] === "d") s.day = e.target.value; else if (m[1] === "s") s.stat = e.target.value; else s.min = +e.target.value;
-  s.shown = 12; view(m[2]);
+  s.shown = 12; view(m[2]); if (m[1] === "d" && m[2] === "nba") try { tmoView(); } catch (err) { console.error(err); }
 });
 let loading = false;
 async function load(){
