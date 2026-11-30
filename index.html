@@ -1794,17 +1794,17 @@ function hotStreaks(j){
     const three = /three point|3-pt|3pt/.test(tx);
     if (pl.scoringPlay && pl.scoreValue > 0){
       q.pts += pl.scoreValue;
-      if (q.pts >= 6 && (!a.f.q6 || q.pts > a.f.q6.n)) a.f.q6 = {n:q.pts, t:`${q.pts} pts in ${perLbl(per)}`};
+      if (q.pts >= 6 && (!a.f.q6 || q.pts > a.f.q6.n)) a.f.q6 = {per, n:q.pts, t:`${q.pts} pts in ${perLbl(per)}`};
       if (pl.scoreValue === 3 || (three && pl.scoreValue !== 1)){
         const L = a.last3;
-        if (L && L.per === per && L.sec - sec <= 120 && L.sec >= sec){ const d = L.sec - sec; a.f.t3 = {t:`2 threes in ${d >= 60 ? Math.floor(d / 60) + ":" + String(Math.round(d % 60)).padStart(2, "0") : Math.round(d) + "s"} (${perLbl(per)})`}; }
+        if (L && L.per === per && L.sec - sec <= 120 && L.sec >= sec){ const d = L.sec - sec; a.f.t3 = {per, t:`2 threes in ${d >= 60 ? Math.floor(d / 60) + ":" + String(Math.round(d % 60)).padStart(2, "0") : Math.round(d) + "s"} (${perLbl(per)})`}; }
         a.last3 = {per, sec};
       }
       if (ids[1] && /assist/.test(tx)){
         const b = get(ids[1]);
         if (b.as.per !== per) b.as = {per, n:0};
         b.as.n++;
-        if (b.as.n >= 3) b.f.ast3 = {t:`${b.as.n} ast, no TO (${perLbl(per)})`};
+        if (b.as.n >= 3) b.f.ast3 = {per, t:`${b.as.n} ast, no TO (${perLbl(per)})`};
       }
     } else if (pl.shootingPlay && three){
       a.last3 = null;
@@ -1812,7 +1812,7 @@ function hotStreaks(j){
     if (/turnover/.test(ty) || /turnover/.test(tx)) a.as = {per, n:0};
     if (/rebound/.test(ty) && !/team/.test(tx)){
       q.reb++;
-      if (q.reb >= 5 && (!a.f.reb5 || q.reb > a.f.reb5.n)) a.f.reb5 = {n:q.reb, t:`${q.reb} reb in ${perLbl(per)}`};
+      if (q.reb >= 5 && (!a.f.reb5 || q.reb > a.f.reb5.n)) a.f.reb5 = {per, n:q.reb, t:`${q.reb} reb in ${perLbl(per)}`};
     }
   }
   const out = {};
@@ -1856,7 +1856,7 @@ function hotStreaksNfl(j){
       if (qb && r && qb.n !== r.n && yds != null){
         const b = get(qb.n), bq = qs(b, per);
         bq.py += yds;
-        if (bq.py >= 50 && (!b.f.pq || bq.py > b.f.pq.n)) b.f.pq = {n:bq.py, t:`${bq.py} pass yds in ${perLbl(per)}`};
+        if (bq.py >= 50 && (!b.f.pq || bq.py > b.f.pq.n)) b.f.pq = {per, n:bq.py, t:`${bq.py} pass yds in ${perLbl(per)}`};
       }
     } else if (pi < 0 && (/rush/.test(ty) || /(left|right|up the middle|scrambles|end|tackle|guard)/.test(txt)) && !/punt|kick|field goal|extra point|kneel|spike|penalty/.test(txt + " " + ty)){
       const f = txt.indexOf(" for "), r = find(txt, 0, f > 0 ? f : txt.length);
@@ -1866,16 +1866,16 @@ function hotStreaksNfl(j){
     const a = get(who), q = qs(a, per), L = perLbl(per);
     if (kind === "r" && yds != null){
       q.ry += yds;
-      if (q.ry >= 20 && (!a.f.rq || q.ry > a.f.rq.n)) a.f.rq = {n:q.ry, t:`${q.ry} rush yds in ${L}`};
-      if (yds >= 20 && (!a.f.rp || yds > a.f.rp.n)) a.f.rp = {n:yds, t:`${yds}-yd run (${L})`};
+      if (q.ry >= 20 && (!a.f.rq || q.ry > a.f.rq.n)) a.f.rq = {per, n:q.ry, t:`${q.ry} rush yds in ${L}`};
+      if (yds >= 20 && (!a.f.rp || yds > a.f.rp.n)) a.f.rp = {per, n:yds, t:`${yds}-yd run (${L})`};
     }
     if (kind === "c"){
       q.rec++; if (yds != null) q.cy += yds;
-      if (q.cy >= 20 && (!a.f.cq || q.cy > a.f.cq.n)) a.f.cq = {n:q.cy, t:`${q.cy} rec yds in ${L}`};
-      if (yds >= 20 && (!a.f.cp || yds > a.f.cp.n)) a.f.cp = {n:yds, t:`${yds}-yd catch (${L})`};
-      if (q.rec >= 3 && (!a.f.r3 || q.rec > a.f.r3.n)) a.f.r3 = {n:q.rec, t:`${q.rec} catches in ${L}`};
+      if (q.cy >= 20 && (!a.f.cq || q.cy > a.f.cq.n)) a.f.cq = {per, n:q.cy, t:`${q.cy} rec yds in ${L}`};
+      if (yds >= 20 && (!a.f.cp || yds > a.f.cp.n)) a.f.cp = {per, n:yds, t:`${yds}-yd catch (${L})`};
+      if (q.rec >= 3 && (!a.f.r3 || q.rec > a.f.r3.n)) a.f.r3 = {per, n:q.rec, t:`${q.rec} catches in ${L}`};
     }
-    if (td) a.f.td = {t:`TD ${kind === "r" ? "run" : "catch"} (${L})`};
+    if (td) a.f.td = {per, t:`TD ${kind === "r" ? "run" : "catch"} (${L})`};
   }
   const out = {};
   for (const [n, p] of Object.entries(P)) if (Object.keys(p.f).length) out[n] = p.f;
@@ -1884,7 +1884,7 @@ function hotStreaksNfl(j){
 /* which streaks count toward which prop */
 const HOT_REL = {pts:["q6","t3"], tp:["t3"], reb:["reb5"], ast:["ast3"], pr:["q6","t3","reb5"], pa:["q6","t3","ast3"], pra:["q6","t3","reb5","ast3"],
   ryd:["rq","rp","td"], car:["rq","rp","td"], recyd:["cq","cp","r3","td"], rec:["cq","cp","r3","td"], td:["td","rp","cp","rq","cq"], pyd:["pq"], cmp:["pq"], ptd:["pq"]};
-const hotFor = r => r.hot ? (HOT_REL[r.key] || []).filter(k => r.hot[k]).map(k => r.hot[k].t) : [];
+const hotFor = (r, per) => r.hot ? (HOT_REL[r.key] || []).filter(k => r.hot[k] && (!per || !r.hot[k].per || r.hot[k].per === per)).map(k => r.hot[k].t) : [];   // per: only streaks from the quarter being played
 
 /* chance-to-cash model: season average as the prior, blended with live pace for the time left */
 let AVG = {};
@@ -1945,7 +1945,7 @@ function gameUnit(lg, g, it, hasDoc){
     const hr = done && k.n ? Math.round(k.c / k.n * 100) : null, hc = hr == null ? "" : hr >= 50 ? "g" : hr >= 35 ? "a" : "r";
     pc = rows.length ? `<span>${st ? `<b>${k.c}</b>/${k.n} cashed` : `${k.n} props`}${done ? (hr != null ? ` · <b class="hr ${hc}">${hr}%</b><span class="hm" role="img" aria-label="${hr}% of props cashed"><i class="${hc}" style="width:${hr}%"></i></span>` : "") : `<br><i>${k.p}</i> ${st ? "on pace" : "favored"}`}</span>` : `<span>No matches</span>`;
     const card = r => {
-      const hit = r.v > r.line, hs = !hit && !done ? hotFor(r) : [];
+      const hit = r.v > r.line, hs = !hit && !done ? hotFor(r, it.g && it.g.period) : [];
       const cls = (hit ? "hit" : done ? "miss" : st && r.p >= .5 ? "pace" : "") + (hs.length ? " rb" : "");
       const w = Math.min(100, r.line > 0 ? r.v / Math.ceil(r.line) * 100 : (r.v > 0 ? 100 : 0));
       const tag = hit ? "Cashed" : done ? "Missed" : st ? (r.p >= .5 ? "On pace" : "Behind") : "Chance";
@@ -2054,7 +2054,7 @@ async function loadMs(lg, g){
     const j = await espn(`${API[lg]}summary?event=${g.id}`), box = parseBox(lg, j);
     const disp = {}; for (const t of box.teams) for (const cc of t.cats) for (const r of cc.rows) disp[norm(r.n)] = r.n;
     const hs = lg === "nba" ? hotStreaks(j) : hotStreaksNfl(j), hot = [];
-    for (const [n, f] of Object.entries(hs)) for (const v of Object.values(f)) hot.push({n:disp[n] || n, t:v.t});
+    for (const [n, f] of Object.entries(hs)) for (const v of Object.values(f)) hot.push({n:disp[n] || n, t:v.t, per:v.per});
     let watch = []; try { watch = watchOf(lg, g, box); } catch (e) { console.error(e); }
     let tot = []; try { tot = boxTotals(lg, box); } catch (e) {}
     Object.assign(x, {at:Date.now(), done:!!g.done, hot, watch, tot, pre:false}); x.ms = await careerMs(lg, g, box).catch(() => x.ms || []); x.cdone = true; x.busy = false;
@@ -2201,7 +2201,8 @@ function tkItems(){
     const LG = lg.toUpperCase(), s = S[lg], lab = g => `${g.away.ab} @ ${g.home.ab}`;
     for (const g of s.games){
       const c = MS[lg + g.id]; if (!c) continue; const live = g.state === "in", pre = g.state === "pre", st = live ? "LIVE" : pre ? "UP NEXT" : "FINAL";
-      for (const h of c.hot) out.push({w:live ? 0 : 3, cls:"rb", lg:LG, tag:"HOT", txt:`${h.n} · ${h.t}`, sub:`${lab(g)} · ${st}`});
+      // rainbow only while it's happening: a live game, in the same quarter the hot streak came in (overtime counts as its own)
+      if (live) for (const h of c.hot) if (h.per && h.per === g.period) out.push({w:0, cls:"rb", lg:LG, tag:"HOT", txt:`${h.n} · ${h.t}`, sub:`${lab(g)} · ${g.detail || st}`});
       if (live) for (const m of c.watch || []) watch.push({w:.5 - m.p / 10, cls:"pk", lg:LG, tag:m.tag, txt:m.txt, sub:`${lab(g)} · ${g.detail || "LIVE"}`});
       for (const m of c.ms) out.push({w:(live ? 1 : pre ? 5 : 4) + (m.top ? -0.5 : 0.5) - m.tier / 20, cls:m.top ? "top" : "", lg:LG, tag:m.crossed ? "MILESTONE" : "CLOSE", txt:m.txt, sub:`${lab(g)} · ${st}`});
     }
