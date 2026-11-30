@@ -57,6 +57,10 @@ jobs:
             done
           fi
 
+      # stamp the page with the commit that last changed it, so phones holding an old copy know to reload (not committed)
+      - name: Stamp the page build
+        run: sed -i "s/__PB_BUILD__/$(git log -1 --format=%h -- index.html)/" index.html
+
       - uses: actions/configure-pages@v5
 
       - uses: actions/upload-pages-artifact@v3
