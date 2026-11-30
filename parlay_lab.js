@@ -116,11 +116,31 @@ function build(cands){
     let alt = null; for (const drop of [...sh].reverse()){ alt = pick(base.filter(c => c !== drop), 4); if (alt && !same(alt, st)) break; alt = null; }
     sh = alt; }
   if (sh) mk("Sharp", shWhy, sh);
-  // 4. Unders: the 4 most likely Unders, one per game (Unders have cashed more than Overs all season)
-  const un = pick(ok.filter(c => c.sd === "UNDER").sort((a, b) => b.pa - a.pa), 4);
-  if (un) mk("Unders", "The 4 most likely Unders, one per game (Unders have cashed more than Overs all season)", un);
+  // 4. Mixed: 4 different games, a mix of stats and sides: 2 Overs + 2 Unders, no two legs on the same kind of stat,
+  //    each the most likely leg that fits and is break-even or better at its price
+  const mixPick = () => {
+    const pool = ok.filter(c => c.ev >= 0).sort((a, b) => b.pa - a.pa);
+    for (const lvl of [0, 1]){
+      // the best Over and the best Under first (so the card always mixes sides), then the next most likely legs from other games
+      const legs = [], games = new Set(), add = c => { legs.push(c); games.add(c.id); };
+      const free = c => !games.has(c.id) && (lvl > 0 || c.id !== sgpId) && !legs.some(x => pkey(x) === pkey(c));
+      for (const sd of ["OVER", "UNDER"]){ const c = pool.find(c => c.sd === sd && free(c)); if (c) add(c); }
+      for (const c of pool){ if (legs.length === 4) break; if (free(c)) add(c); }
+      if (legs.length === 4 && legs.some(l => l.sd === "OVER") && legs.some(l => l.sd === "UNDER")) return legs;
+    }
+    return null;
+  };
+  let mx = mixPick();
+  // never the same 4 legs as Steady: trade Steady's weakest leg for the next most likely leg from another game
+  if (mx && same(mx, st)){
+    const keep = [...mx].sort((a, b) => b.pa - a.pa).slice(0, 3), used = new Set(keep.map(l => l.id));
+    const mixedWith = c => new Set([...keep, c].map(l => l.sd)).size === 2;
+    const nx = ok.filter(c => c.ev >= 0 && !used.has(c.id) && c.id !== sgpId && !mx.some(x => pkey(x) === pkey(c)) && mixedWith(c)).sort((a, b) => b.pa - a.pa)[0];
+    mx = nx ? [...keep, nx] : null;
+  }
+  if (mx) mk("Mixed", "4 different games mixed together, Overs and Unders: the best Over, the best Under, then the next most likely fairly priced legs", mx);
   const lg = cands.length ? cands[0].lg : null;
-  return ["Steady", "Sharp", "Same game", "Unders"].map(n => out[n]).filter(Boolean).map(P => ({...P, lg}));
+  return ["Steady", "Sharp", "Same game", "Mixed"].map(n => out[n]).filter(Boolean).map(P => ({...P, lg}));
 }
 
 /* ---- grading ---- */

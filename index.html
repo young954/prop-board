@@ -3681,7 +3681,7 @@ function draw(){
   if (!keys.length){ body.innerHTML = `<p class="muted">No ${lg.toUpperCase()} parlays yet.</p>`; return; }
   if (!DAY || !keys.includes(DAY)) DAY = keys.includes(DAYS[lg]) ? DAYS[lg] : keys[0];
   DAYS[lg] = DAY;
-  const d = DATA.days[DAY], r0 = DATA.rec, names = ["Steady", "Sharp", "Same game", "Unders", "Mixed"].filter(n => n !== "Mixed" || r0[lg + "|live|Mixed"] || r0[lg + "|replay|Mixed"]);
+  const d = DATA.days[DAY], r0 = DATA.rec, names = ["Steady", "Sharp", "Same game", "Mixed"];
   const r = new Proxy({}, {get: (_, k) => r0[lg + "|" + k]});
   const live = names.some(n => r["live|" + n]);
   const today = todayET(), noLiveToday = !(DATA.days[today] && !DATA.days[today].replay && hasLg(DATA.days[today], lg));

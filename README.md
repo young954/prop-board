@@ -112,9 +112,10 @@ No JSON contracts changed. The page reads the existing `status.json` `errors` li
 
 ## Nov 29, 2026: Parlay Lab split by league
 
-- NBA and NFL each get their own 4 parlays: **Steady, Sharp, Same game, Unders**, built only from that league's legs and locked
+- NBA and NFL each get their own 4 parlays: **Steady, Sharp, Same game, Mixed**, built only from that league's legs and locked
   about 100 minutes before that league's first game of the day (`split` / `locked` on the day in `parlays.json`).
-- "Mixed" (2 NBA + 2 NFL) is gone; the 4th parlay is now the 4 most likely Unders, one per game. Cards locked before the change
-  (Nov 28-29) keep their Mixed parlay, and its record still shows.
-- Backtest after the change (`node parlay_lab.js --replay`): NBA 32-84, legs 70.1%, +$258; NFL 6-22, legs 64.1%, -$5.
-  Unders is the weakest option in the NBA backtest (4-24, -$133).
+- **Mixed** = 4 different games mixed together, Overs and Unders: the best Over, the best Under, then the next most likely fairly
+  priced legs from other games. Never the same 4 legs as Steady (its weakest leg is traded for the next best from another game).
+  Tested against 2 Overs + 2 Unders (+$67 overall, NFL 0-6) and 4 different stat types (-$78): this version tested best.
+- Backtest after the change (`node parlay_lab.js --replay`): all 42-101, legs 70.0%, +$601 (before the split: 41-103, +$462).
+  NBA Mixed 7-20 +$81, NFL Mixed 3-4 +$150 (7 weeks: small sample).
