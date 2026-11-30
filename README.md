@@ -103,6 +103,6 @@ No JSON contracts changed. The page reads the existing `status.json` `errors` li
   plus tonight's posted lines and how often they went over without him. Edge Finder cards also show the split for out teammates.
 - The split does **not** move the score: fed into the projection it didn't beat the existing teammate-out estimate in the
   Nov 8-28 backtest (Brier 0.24279 vs 0.24274 on 11,386 props). `WW_ON` in index.html re-enables it for a later re-test.
-- **Live watches (ticker, pink)**: while a game is live (from about 20% in), NBA players with a 40%+ chance at a double-double or
-  12%+ at a triple-double (points, rebounds, assists), and NFL players at 25+ rushing or receiving yards with a 30%+ chance to
-  reach 100. Same live model as "chance to cash" (season average blended with tonight's pace). Thresholds: `WATCH` in index.html.
+- **Live watches (ticker, pink)**: while a game is live. NBA: 5+ rebounds or 5+ assists = double-double watch, 5+ of both =
+  triple-double watch. NFL: 50+ rushing or receiving yards = 100-yard watch. Each shows its chance to get there (same live model
+  as "chance to cash"). Thresholds: `LIVE_WATCH` in index.html.

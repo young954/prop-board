@@ -1996,10 +1996,11 @@ function milestonesOf(lg, box){
   }
   return out;
 }
-/* ---------- Live watch flags (pink in the ticker): double-double / triple-double (NBA) and 100-yard (NFL) chances ----------
-   Same live model as "chance to cash": season average as the prior, blended with tonight's pace for the time left.
-   Shown only while a game is live, from about a fifth of the way in, so they are there for halftime live bets. */
-const WATCH = {dd: .40, td: .12, y100: .30, minFrac: .2};
+/* ---------- Live watch flags (pink in the ticker), for live bets ----------
+   NBA: 5+ rebounds or 5+ assists = double-double watch; 5+ of both = triple-double watch (until he gets there).
+   NFL: 50+ rushing or receiving yards = 100-yard watch (until he reaches 100).
+   Each shows the chance to get there from the same live model as "chance to cash" (season average blended with tonight's pace). */
+const LIVE_WATCH = {nbaAt: 5, nflAt: 50};
 let AVG_N = null, AVG_NS = 0;
 function avgOf(name, team, k){
   const a = AVG[avgKey(name, team, k)]; if (a != null) return a;
@@ -2014,20 +2015,20 @@ function reachChance(lg, name, team, key, v, target, f){
   return COUNT.has(key) ? poisAtLeast(lam, need) : normAtLeast(lam, Math.sqrt(lam * (VAR[key] || 2.4)), need - .5);
 }
 function watchOf(lg, g, box){
-  const f = gameFrac(lg, g); if (g.state !== "in" || f < WATCH.minFrac || f >= .97) return [];
-  const out = [];
+  if (g.state !== "in") return [];
+  const f = gameFrac(lg, g), out = [];
   for (const p of boxTotals(lg, box)){
     if (lg === "nba"){
       const ks = ["pts", "reb", "ast"], v = ks.map(k => p.v[k] || 0), [a, b, c] = ks.map((k, i) => reachChance(lg, p.n, p.t, k, v[i], 10, f));
       const have = v.filter(x => x >= 10).length, pTD = a * b * c, pDD = a * b + a * c + b * c - 2 * pTD;
-      const line = `${v[0]} pts, ${v[1]} reb, ${v[2]} ast`;
-      if (have < 3 && pTD >= WATCH.td) out.push({n:p.n, t:p.t, tag:"TRIPLE-DOUBLE WATCH", p:pTD, txt:`${p.n} ${line} · ${Math.round(pTD * 100)}% for a triple-double`});
-      else if (have < 2 && pDD >= WATCH.dd) out.push({n:p.n, t:p.t, tag:"DOUBLE-DOUBLE WATCH", p:pDD, txt:`${p.n} ${line} · ${Math.round(pDD * 100)}% for a double-double`});
+      const rebOk = v[1] >= LIVE_WATCH.nbaAt, astOk = v[2] >= LIVE_WATCH.nbaAt, line = `${v[0]} pts, ${v[1]} reb, ${v[2]} ast`;
+      if (rebOk && astOk && have < 3) out.push({n:p.n, t:p.t, tag:"TRIPLE-DOUBLE WATCH", p:pTD, txt:`${p.n} ${line} · ${Math.round(pTD * 100)}% for a triple-double`});
+      else if ((rebOk || astOk) && have < 2) out.push({n:p.n, t:p.t, tag:"DOUBLE-DOUBLE WATCH", p:pDD, txt:`${p.n} ${line} · ${Math.round(pDD * 100)}% for a double-double`});
     } else {
       for (const [k, l] of [["ryd", "rush yds"], ["recyd", "rec yds"]]){
-        const v = p.v[k] || 0; if (v >= 100 || v < 25) continue;
+        const v = p.v[k] || 0; if (v >= 100 || v < LIVE_WATCH.nflAt) continue;
         const ch = reachChance(lg, p.n, p.t, k, v, 100, f);
-        if (ch >= WATCH.y100) out.push({n:p.n, t:p.t, tag:"100-YARD WATCH", p:ch, txt:`${p.n} ${v} ${l} · ${Math.round(ch * 100)}% to reach 100`});
+        out.push({n:p.n, t:p.t, tag:"100-YARD WATCH", p:ch, txt:`${p.n} ${v} ${l} · ${Math.round(ch * 100)}% to reach 100`});
       }
     }
   }
