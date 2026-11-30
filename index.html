@@ -3583,7 +3583,7 @@ let VIEW = "all", OPEN = null, SHOWN = [];
 // the lab follows the NBA / NFL tab: each side shows only parlays and legs from its own league
 const LG = () => { const t = document.getElementById("tab-nfl"); return t && !t.hidden ? "nfl" : "nba"; };
 const DAYS = {nba: null, nfl: null};
-const hasLg = (d, lg) => d.parlays.some(P => P.legs.some(l => l.lg === lg)) || (d.pool || []).some(l => l.lg === lg);
+const hasLg = (d, lg) => d.parlays.some(P => P.lg ? P.lg === lg : P.legs.some(l => l.lg === lg)) || (d.pool || []).some(l => l.lg === lg);
 for (const id of ["tb-nba", "tb-nfl"]){ const b = document.getElementById(id); if (b) b.addEventListener("click", () => setTimeout(() => { if (DATA){ DAY = null; OPEN = null; draw(); } }, 0)); }
 let EDITS = {}; try { EDITS = JSON.parse(localStorage.getItem("pb-pl-edits") || "{}"); } catch (e) {}
 const saveEdits = () => { try { localStorage.setItem("pb-pl-edits", JSON.stringify(EDITS)); } catch (e) {} };
@@ -3630,7 +3630,7 @@ function buildSide(pool, side){
 function shown(){
   const d = DATA.days[DAY]; if (!d) return [];
   const lg = LG();
-  const base = VIEW === "all" ? d.parlays.filter(P => P.legs.some(l => l.lg === lg)).map(P => ({...P, legs: P.legs.map(l => ({...l}))}))
+  const base = VIEW === "all" ? d.parlays.filter(P => P.lg ? P.lg === lg : P.legs.some(l => l.lg === lg)).map(P => ({...P, legs: P.legs.map(l => ({...l}))}))
     : (d.pool ? buildSide(d.pool.filter(l => l.lg === lg), VIEW === "over" ? "OVER" : "UNDER") : []);
   for (const P of base){
     const e = EDITS[ekey(P)];
@@ -3681,7 +3681,7 @@ function draw(){
   if (!keys.length){ body.innerHTML = `<p class="muted">No ${lg.toUpperCase()} parlays yet.</p>`; return; }
   if (!DAY || !keys.includes(DAY)) DAY = keys.includes(DAYS[lg]) ? DAYS[lg] : keys[0];
   DAYS[lg] = DAY;
-  const d = DATA.days[DAY], r0 = DATA.rec, names = ["Steady", "Sharp", "Same game", "Mixed"];
+  const d = DATA.days[DAY], r0 = DATA.rec, names = ["Steady", "Sharp", "Same game", "Unders", "Mixed"].filter(n => n !== "Mixed" || r0[lg + "|live|Mixed"] || r0[lg + "|replay|Mixed"]);
   const r = new Proxy({}, {get: (_, k) => r0[lg + "|" + k]});
   const live = names.some(n => r["live|" + n]);
   const today = todayET(), noLiveToday = !(DATA.days[today] && !DATA.days[today].replay && hasLg(DATA.days[today], lg));
@@ -3690,7 +3690,7 @@ function draw(){
   const vb = (v, t) => `<button type="button" data-pl-act="view" data-v="${v}" class="${VIEW === v ? "on" : ""}" aria-pressed="${VIEW === v}" ${v !== "all" && !d.pool ? "disabled" : ""}>${t}</button>`;
   body.innerHTML = `<div class="pl-bar"><select id="pl-d" aria-label="Day">${keys.map(k => `<option value="${k}" ${k === DAY ? "selected" : ""}>${esc(dayLbl(k))}</option>`).join("")}</select>
       <div class="pl-v" role="group" aria-label="Which side">${vb("all", "All")}${vb("over", "Overs only")}${vb("under", "Unders only")}</div>
-      <span class="pl-note">${VIEW === "all" ? `Mock $${DATA.stake} per parlay. % = the model's chance all 4 legs hit. Locked about 100 minutes before the first game (after injury news), never changed after.` : `${VIEW === "over" ? "Overs" : "Unders"} only, built from today's legs the model gives 50%+. Your version: the mock record still uses the locked card.`}${canSwap(d) ? " Tap ⇄ Swap on a leg to trade it for another." : d.pool ? "" : " Overs/Unders and swaps work on today's card."}</span></div>
+      <span class="pl-note">${VIEW === "all" ? `Mock $${DATA.stake} per parlay. % = the model's chance all 4 legs hit. NBA and NFL each get their own 4 parlays from their own legs, locked about 100 minutes before that league's first game (after injury news), never changed after.` : `${VIEW === "over" ? "Overs" : "Unders"} only, built from today's legs the model gives 50%+. Your version: the mock record still uses the locked card.`}${canSwap(d) ? " Tap ⇄ Swap on a leg to trade it for another." : d.pool ? "" : " Overs/Unders and swaps work on today's card."}</span></div>
     ${noLiveToday ? `<p class="pl-note">${lg === "nfl" ? "No NFL games today. The next live NFL card locks about 100 minutes before the next NFL kickoff; past weeks below are backtests." : "No NBA card today yet. It locks about 100 minutes before the first tip-off."}</p>` : ""}
     <div class="pl-g">${SHOWN.map(card).join("") || `<p class="muted">${VIEW === "all" ? "No parlay today: not enough posted lines." : "Not enough 50%+ " + (VIEW === "over" ? "Overs" : "Unders") + " today to build a 4-leg parlay."}</p>`}</div>
     <h3 style="margin:6px 0 0;font-size:14px">Record</h3>

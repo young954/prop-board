@@ -109,3 +109,12 @@ No JSON contracts changed. The page reads the existing `status.json` `errors` li
 - **Streaks (NBA and NFL)**: instead of "game started", each card shows the live score and clock while the game is on and
   "Final" with the score when it's over (from the live ESPN scoreboard). NBA streaks keep today's games listed all day and count
   only games before today, so a streak shows what the player brought into tonight.
+
+## Nov 29, 2026: Parlay Lab split by league
+
+- NBA and NFL each get their own 4 parlays: **Steady, Sharp, Same game, Unders**, built only from that league's legs and locked
+  about 100 minutes before that league's first game of the day (`split` / `locked` on the day in `parlays.json`).
+- "Mixed" (2 NBA + 2 NFL) is gone; the 4th parlay is now the 4 most likely Unders, one per game. Cards locked before the change
+  (Nov 28-29) keep their Mixed parlay, and its record still shows.
+- Backtest after the change (`node parlay_lab.js --replay`): NBA 32-84, legs 70.1%, +$258; NFL 6-22, legs 64.1%, -$5.
+  Unders is the weakest option in the NBA backtest (4-24, -$133).

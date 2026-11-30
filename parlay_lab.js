@@ -116,16 +116,11 @@ function build(cands){
     let alt = null; for (const drop of [...sh].reverse()){ alt = pick(base.filter(c => c !== drop), 4); if (alt && !same(alt, st)) break; alt = null; }
     sh = alt; }
   if (sh) mk("Sharp", shWhy, sh);
-  // 4. Mixed: NBA + NFL when both play today, otherwise four Unders
-  const nba = ok.filter(c => c.lg === "nba").sort((a, b) => b.pa - a.pa), nfl = ok.filter(c => c.lg === "nfl").sort((a, b) => b.pa - a.pa);
-  if (nba.length >= 2 && nfl.length >= 2){
-    const x = pick(nba, 2), y = pick(nfl, 2);
-    if (x && y) mk("Mixed", "2 NBA + 2 NFL legs", [...x, ...y]);
-  } else {
-    const legs = pick(ok.filter(c => c.sd === "UNDER").sort((a, b) => b.pa - a.pa), 4);
-    if (legs) mk("Mixed", (nba.length < 2 ? "No NBA today" : "No NFL today") + ", so 4 Unders from 4 games (Unders have cashed more than Overs all season)", legs);
-  }
-  return ["Steady", "Sharp", "Same game", "Mixed"].map(n => out[n]).filter(Boolean);
+  // 4. Unders: the 4 most likely Unders, one per game (Unders have cashed more than Overs all season)
+  const un = pick(ok.filter(c => c.sd === "UNDER").sort((a, b) => b.pa - a.pa), 4);
+  if (un) mk("Unders", "The 4 most likely Unders, one per game (Unders have cashed more than Overs all season)", un);
+  const lg = cands.length ? cands[0].lg : null;
+  return ["Steady", "Sharp", "Same game", "Unders"].map(n => out[n]).filter(Boolean).map(P => ({...P, lg}));
 }
 
 /* ---- grading ---- */
@@ -213,7 +208,7 @@ function run(replay){
       D.nfl_teams = NFL_TEAMS_FULL;
       const key = "nfl-w" + String(w).padStart(2, "0");
       if (global.EXP) global.EXP(key, cands);
-      const P = build(cands).filter(x => x.name !== "Mixed" || x.legs.every(l => l.lg === "nfl"));
+      const P = build(cands);
       days[key] = {replay: 1, nfl: w, parlays: P}; grade(days[key]);
       for (const c of cands) legLog.push({d: key, id: c.id, lg: "nfl", t: c.t, n: c.n, k: c.k, l: c.l, sd: c.sd, g: statGroup(c.k), p: c.p});
     }
@@ -224,20 +219,25 @@ function run(replay){
   // grade everything still open
   for (const d of Object.values(days)) grade(d);
   gradeLegLog(legLog);
-  // lock today's live card once, about 100 minutes before the first game still to start (injury news is mostly out by then)
-  if (!replay && !(days[today] && !days[today].replay)){
+  // lock today's live cards, one per league, each about 100 minutes before that league's first game still to start
+  // (injury news is mostly out by then). NBA parlays use NBA legs only and NFL parlays NFL legs only. Never changed once locked.
+  if (!replay && !(days[today] && days[today].replay)){
     M.prep();
-    const ids = nbaIds(today).filter(id => (D.slate[id] || {}).status === "scheduled"), nfl = nflIdsOn(today).filter(id => D.nfl_slate[id].status === "scheduled");
-    const starts = [...ids.map(id => D.slate[id].start), ...nfl.map(id => D.nfl_slate[id].start)].filter(Boolean).map(Date.parse);
-    const first = starts.length ? Math.min(...starts) : null, now = Date.now();
-    if (first && first > now && (process.env.LAB_FORCE || first - now <= LOCK_MIN * 60e3)){
-      const adj = learn(legLog), cands = candidates([...ids, ...nfl], id => D.slate[id] || D.nfl_slate[id], adj).filter(c => {
-        const g = D.slate[c.id] || D.nfl_slate[c.id]; return g && Date.parse(g.start) > now; });
-      if (cands.length >= 12){
-        const parlays = build(cands);
-        if (parlays.length){ days[today] = {created: new Date(now).toISOString(), parlays};
-          for (const c of cands) legLog.push({d: today, id: c.id, lg: c.lg, t: c.t, n: c.n, k: c.k, l: c.l, sd: c.sd, g: statGroup(c.k), p: c.p}); }
-      }
+    for (const lg of ["nba", "nfl"]){
+      const cur = days[today];
+      if (cur && cur.parlays.some(P => (P.lg || P.legs[0].lg) === lg)) continue;
+      if (cur && !cur.split && cur.parlays.length) continue;   // a card locked before the split (mixed leagues) stays as it was
+      const ids = lg === "nba" ? nbaIds(today).filter(id => (D.slate[id] || {}).status === "scheduled") : nflIdsOn(today).filter(id => D.nfl_slate[id].status === "scheduled");
+      const sl = id => lg === "nba" ? D.slate[id] : D.nfl_slate[id];
+      const starts = ids.map(id => sl(id).start).filter(Boolean).map(Date.parse);
+      const first = starts.length ? Math.min(...starts) : null, now = Date.now();
+      if (!first || first <= now || !(process.env.LAB_FORCE || first - now <= LOCK_MIN * 60e3)) continue;
+      const cands = candidates(ids, sl, learn(legLog)).filter(c => Date.parse(sl(c.id).start) > now);
+      if (cands.length < 12) continue;
+      const parlays = build(cands); if (!parlays.length) continue;
+      const day = days[today] ||= {created: new Date(now).toISOString(), split: 1, parlays: []};
+      day.parlays.push(...parlays); day.split = 1; (day.locked ||= {})[lg] = new Date(now).toISOString();
+      for (const c of cands) legLog.push({d: today, id: c.id, lg: c.lg, t: c.t, n: c.n, k: c.k, l: c.l, sd: c.sd, g: statGroup(c.k), p: c.p});
     }
   }
   // swap pool: the other legs the model likes today, so users can swap a leg or build Overs-only / Unders-only cards on the site.
