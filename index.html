@@ -863,6 +863,15 @@ const skB = p => { const o = [], s = p.sk; if (!s) return "";
   if (s.ry.n >= 2) o.push(`<span class="skb" title="100+ rushing yards in ${s.ry.n} straight games">100 rush ×${s.ry.n}</span>`);
   if (s.cy.n >= 2) o.push(`<span class="skb" title="100+ receiving yards in ${s.cy.n} straight games">100 rec ×${s.cy.n}</span>`);
   return o.join(""); };
+/* live score / final for a streak card (falls back to the kickoff time before the game, and a rough guess if live data is unavailable) */
+function skWhen(lg, team, start, when){
+  const g = window.PB_gameStatus && window.PB_gameStatus(lg, team, start);
+  if (g) return `<span class="stk-g ${g.cls}">${g.cls === "live" ? "LIVE " : ""}${esc(g.txt)}</span>`;
+  const t = start ? Date.parse(start) : NaN; if (isNaN(t) || t > Date.now()) return esc(when);
+  return Date.now() - t > (lg === "nfl" ? 4.5 : 3.5) * 3600e3 ? `<span class="stk-g fin">Game final</span>` : `<span class="stk-g live">LIVE · score loading…</span>`;
+}
+window.PB_skWhen = skWhen;
+window.PB_skNfl = () => renderStreaks();
 function renderStreaks(){
   const el = $("n-streaks"); if (!el) return;
   const now = Date.now();
@@ -871,7 +880,7 @@ function renderStreaks(){
     const xs = players.filter(p => p.sk && p.sk[k].n >= 2 && p.opp && p.status !== "out").sort((a, b) => b.sk[k].n - a.sk[k].n || (b.fp || 0) - (a.fp || 0)).slice(0, 12);
     const body = xs.length ? xs.map(p => { const s = p.sk[k], started = p.start && Date.parse(p.start) < now;
       const when = p.start ? new Date(p.start).toLocaleString("en-US", {timeZone:"America/New_York", weekday:"short", hour:"numeric", minute:"2-digit"}) + " ET" : "";
-      return `<div class="stk-p"><div class="stk-n">${esc(p.name)} <small>${esc(p.pos)} · ${esc(p.team)} ${vs(p)}</small></div><div class="stk-s"><b>${s.n}</b> straight${p.injS ? ` · <span class="stk-w">${esc(p.injS)}</span>` : ""}</div><div class="stk-sub">${u} by game, newest first: ${s.vals.join(", ")} · ${started ? "game started" : esc(when)}</div></div>`; }).join("") : `<p class="muted">No active streaks of 2+ games.</p>`;
+      return `<div class="stk-p"><div class="stk-n">${esc(p.name)} <small>${esc(p.pos)} · ${esc(p.team)} ${vs(p)}</small></div><div class="stk-s"><b>${s.n}</b> straight${p.injS ? ` · <span class="stk-w">${esc(p.injS)}</span>` : ""}</div><div class="stk-sub">${u} by game, newest first: ${s.vals.join(", ")} · ${skWhen("nfl", p.team, p.start, when)}</div></div>`; }).join("") : `<p class="muted">No active streaks of 2+ games.</p>`;
     return `<div class="stk-c"><h3>${title} <small>${unit}</small></h3>${body}</div>`; }).join("");
 }
 function filtered(){
@@ -1552,6 +1561,7 @@ build();
 .tk-i small{color:var(--muted);font-size:11px}
 .tk-lg{font-weight:800;font-size:10.5px;letter-spacing:.06em;padding:1px 5px;border-radius:4px;background:var(--bg);color:var(--muted)}
 .tk-i em{font-style:normal;font-weight:800;font-size:10px;letter-spacing:.05em;color:var(--muted)}
+.stk-g{font-weight:700}.stk-g.live{color:var(--miss)}.stk-g.live::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--miss);margin-right:5px;vertical-align:1px}.stk-g.fin{color:var(--ink)}
 .tk-i.pk{background:rgba(255,79,216,.13)}.tk-i.pk em{color:#ff4fd8}.tk-i.pk>span{color:#ff9be9;font-weight:700}
 .tk-i.hit em{color:var(--hit)}.tk-i.pace em{color:var(--court)}.tk-i.top em{color:var(--warn)}
 .tk-i.rb em,.tk-i.rb>span{background:linear-gradient(90deg,#ff3b3b,#ff9f1c,#e6c400,#16b95a,#1a9de0,#7a5cff,#e83cc4);-webkit-background-clip:text;background-clip:text;color:transparent;font-weight:700}
@@ -2254,7 +2264,16 @@ setInterval(tkTick, 60000);
 setTimeout(tkTick, 3000);
 setTimeout(tkRender, 500);
 
+/* game status for the streak cards: live score while it's on, final score when it's over */
+window.PB_gameStatus = (lg, team, start) => {
+  const t0 = start ? Date.parse(start) : NaN;
+  const g = (S[lg].games || []).find(x => (x.away.ab === team || x.home.ab === team) && (isNaN(t0) || Math.abs(Date.parse(x.start) - t0) < 12 * 3600e3));
+  if (!g || g.state === "pre") return null;
+  const sc = `${g.away.ab} ${g.away.score ?? 0} - ${g.home.ab} ${g.home.score ?? 0}`;
+  return g.done || g.state === "post" ? {cls:"fin", txt:`Final · ${sc}`} : {cls:"live", txt:`${g.detail || "Live"} · ${sc}`};
+};
 function render(lg){
+  try { if (lg === "nba" && window.PB_skNba) window.PB_skNba(); if (lg === "nfl" && window.PB_skNfl) window.PB_skNfl(); } catch (e) {}
   const s = S[lg], el = $(`lv-${lg}`); if (!el) return;
   const live = s.games.filter(g => g.state === "in").length;
   const at = s.at ? new Date(s.at).toLocaleTimeString("en-US",{hour:"numeric",minute:"2-digit",second:"2-digit"}) : "";
@@ -3708,14 +3727,16 @@ const CATS = [
 let G = null, SL = null, INJ = {}, last = "";
 function draw(){
   if (!G || !SL) return;
-  const now = Date.now(), up = SL.filter(g => g.status === "scheduled" && g.start && Date.parse(g.start) > now - 3 * 3600e3).sort((a, b) => a.start.localeCompare(b.start));
+  // today's games stay listed all day (live score, then final); with none today, the next day with games
+  const now = Date.now(), today = etDate(now), tod = SL.filter(g => g.start && etDate(g.start) === today);
+  const up = (tod.length ? tod : SL.filter(g => g.status === "scheduled" && g.start && Date.parse(g.start) > now - 3 * 3600e3)).sort((a, b) => a.start.localeCompare(b.start));
   if (!up.length){ el.innerHTML = `<p class="muted">No upcoming games on the schedule.</p>`; return; }
   const day = etDate(up[0].start), games = up.filter(g => etDate(g.start) === day), next = {};
   for (const g of games){ next[g.home] = {g, opp: g.away, home: true}; next[g.away] = {g, opp: g.home, home: false}; }
   const lbl = document.getElementById("sk-day");
   if (lbl) lbl.textContent = (day === etDate(now) ? "Tonight" : new Date(day + "T12:00:00").toLocaleDateString("en-US", {weekday: "long"})) + ", " + new Date(day + "T12:00:00").toLocaleDateString("en-US", {month: "short", day: "numeric"});
   // each team's finished games, newest first, and each player's line in them
-  const fin = G.filter(g => g.players && g.date).sort((a, b) => b.date.localeCompare(a.date)), team = {};
+  const fin = G.filter(g => g.players && g.date && g.date < day).sort((a, b) => b.date.localeCompare(a.date)), team = {};   // streaks coming into this day
   for (const g of fin) for (const t of [g.home, g.away]) (team[t] ||= []).push(g);
   const out = [];
   for (const [t, nx] of Object.entries(next)){
@@ -3732,16 +3753,18 @@ function draw(){
       out.push({n, t, opp: nx.opp, home: nx.home, start: nx.g.start, st, sk});
     }
   }
-  const key = JSON.stringify(out.map(o => [o.n, o.st, Object.values(o.sk).map(s => s.n)]));
+  const gs = window.PB_gameStatus ? Object.keys(next).map(t => (window.PB_gameStatus("nba", t, next[t].g.start) || {}).txt || "").join("|") : "";
+  const key = gs + JSON.stringify(out.map(o => [o.n, o.st, Object.values(o.sk).map(s => s.n)]));
   if (key === last) return; last = key;
   el.innerHTML = CATS.map(([id, title, , , u]) => {
     const xs = out.filter(o => o.sk[id].n >= 3).sort((a, b) => b.sk[id].n - a.sk[id].n || b.sk[id].sum / b.sk[id].n - a.sk[id].sum / a.sk[id].n).slice(0, 12);
     const body = xs.length ? xs.map(o => { const s = o.sk[id], started = Date.parse(o.start) < now;
       const when = new Date(o.start).toLocaleString("en-US", {timeZone: "America/New_York", hour: "numeric", minute: "2-digit"}) + " ET";
-      return `<div class="stk-p"><div class="stk-n">${esc(o.n)} <small>${esc(o.t)} ${o.home ? "vs" : "@"} ${esc(o.opp)}</small></div><div class="stk-s"><b>${s.n}</b> straight${o.st ? ` · <span class="stk-w">${esc(o.st)}</span>` : ""}</div><div class="stk-sub">${u} by game, newest first: ${s.vals.slice(0, 10).join(", ")}${s.vals.length > 10 ? ", …" : ""} · ${started ? "game started" : esc(when)}</div></div>`; }).join("")
+      return `<div class="stk-p"><div class="stk-n">${esc(o.n)} <small>${esc(o.t)} ${o.home ? "vs" : "@"} ${esc(o.opp)}</small></div><div class="stk-s"><b>${s.n}</b> straight${o.st ? ` · <span class="stk-w">${esc(o.st)}</span>` : ""}</div><div class="stk-sub">${u} by game, newest first: ${s.vals.slice(0, 10).join(", ")}${s.vals.length > 10 ? ", …" : ""} · ${window.PB_skWhen ? window.PB_skWhen("nba", o.t, o.start, when) : esc(when)}</div></div>`; }).join("")
       : `<p class="muted">No active streaks of 3+ games.</p>`;
     return `<div class="stk-c"><h3>${title} <small>games in a row</small></h3>${body}</div>`; }).join("");
 }
+window.PB_skNba = () => draw();
 db.collection("games").onSnapshot(s => { G = s.docs.map(d => d.data()); draw(); }, () => { if (!G) el.innerHTML = `<p class="muted">Couldn't load box scores. Pull down to refresh.</p>`; });
 db.collection("slate").onSnapshot(s => { SL = s.docs.map(d => ({id: d.id, ...d.data()})); draw(); }, () => {});
 db.collection("injuries").onSnapshot(s => { INJ = Object.fromEntries(s.docs.map(d => [d.id, d.data()])); last = ""; draw(); }, () => {});

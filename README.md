@@ -106,3 +106,6 @@ No JSON contracts changed. The page reads the existing `status.json` `errors` li
 - **Live watches (ticker, pink)**: while a game is live. NBA: 5+ rebounds or 5+ assists = double-double watch, 5+ of both =
   triple-double watch. NFL: 50+ rushing or receiving yards = 100-yard watch. Only the strongest show: 60%+ for a double-double,
   25%+ for a triple-double, 45%+ for 100 yards, best 4 per league (same live model as "chance to cash"). Thresholds: `LIVE_WATCH`.
+- **Streaks (NBA and NFL)**: instead of "game started", each card shows the live score and clock while the game is on and
+  "Final" with the score when it's over (from the live ESPN scoreboard). NBA streaks keep today's games listed all day and count
+  only games before today, so a streak shows what the player brought into tonight.
