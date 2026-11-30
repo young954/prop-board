@@ -2000,7 +2000,7 @@ function milestonesOf(lg, box){
    NBA: 5+ rebounds or 5+ assists = double-double watch; 5+ of both = triple-double watch (until he gets there).
    NFL: 50+ rushing or receiving yards = 100-yard watch (until he reaches 100).
    Each shows the chance to get there from the same live model as "chance to cash" (season average blended with tonight's pace). */
-const LIVE_WATCH = {nbaAt: 5, nflAt: 50};
+const LIVE_WATCH = {nbaAt: 5, nflAt: 50, dd: .60, td: .25, y100: .45, top: 4};   // trigger, then only the strongest: min chance and at most 4 per league
 let AVG_N = null, AVG_NS = 0;
 function avgOf(name, team, k){
   const a = AVG[avgKey(name, team, k)]; if (a != null) return a;
@@ -2022,12 +2022,12 @@ function watchOf(lg, g, box){
       const ks = ["pts", "reb", "ast"], v = ks.map(k => p.v[k] || 0), [a, b, c] = ks.map((k, i) => reachChance(lg, p.n, p.t, k, v[i], 10, f));
       const have = v.filter(x => x >= 10).length, pTD = a * b * c, pDD = a * b + a * c + b * c - 2 * pTD;
       const rebOk = v[1] >= LIVE_WATCH.nbaAt, astOk = v[2] >= LIVE_WATCH.nbaAt, line = `${v[0]} pts, ${v[1]} reb, ${v[2]} ast`;
-      if (rebOk && astOk && have < 3) out.push({n:p.n, t:p.t, tag:"TRIPLE-DOUBLE WATCH", p:pTD, txt:`${p.n} ${line} · ${Math.round(pTD * 100)}% for a triple-double`});
-      else if ((rebOk || astOk) && have < 2) out.push({n:p.n, t:p.t, tag:"DOUBLE-DOUBLE WATCH", p:pDD, txt:`${p.n} ${line} · ${Math.round(pDD * 100)}% for a double-double`});
+      if (rebOk && astOk && have < 3 && pTD >= LIVE_WATCH.td) out.push({n:p.n, t:p.t, tag:"TRIPLE-DOUBLE WATCH", p:pTD, txt:`${p.n} ${line} · ${Math.round(pTD * 100)}% for a triple-double`});
+      else if ((rebOk || astOk) && have < 2 && pDD >= LIVE_WATCH.dd) out.push({n:p.n, t:p.t, tag:"DOUBLE-DOUBLE WATCH", p:pDD, txt:`${p.n} ${line} · ${Math.round(pDD * 100)}% for a double-double`});
     } else {
       for (const [k, l] of [["ryd", "rush yds"], ["recyd", "rec yds"]]){
         const v = p.v[k] || 0; if (v >= 100 || v < LIVE_WATCH.nflAt) continue;
-        const ch = reachChance(lg, p.n, p.t, k, v, 100, f);
+        const ch = reachChance(lg, p.n, p.t, k, v, 100, f); if (ch < LIVE_WATCH.y100) continue;
         out.push({n:p.n, t:p.t, tag:"100-YARD WATCH", p:ch, txt:`${p.n} ${v} ${l} · ${Math.round(ch * 100)}% to reach 100`});
       }
     }
@@ -2184,13 +2184,15 @@ function msBlock(lg, g){
 function tkItems(){
   const out = [], now = Date.now();
   for (const lg of ["nba", "nfl"]){
+    const watch = [];
     const LG = lg.toUpperCase(), s = S[lg], lab = g => `${g.away.ab} @ ${g.home.ab}`;
     for (const g of s.games){
       const c = MS[lg + g.id]; if (!c) continue; const live = g.state === "in", pre = g.state === "pre", st = live ? "LIVE" : pre ? "UP NEXT" : "FINAL";
       for (const h of c.hot) out.push({w:live ? 0 : 3, cls:"rb", lg:LG, tag:"HOT", txt:`${h.n} · ${h.t}`, sub:`${lab(g)} · ${st}`});
-      if (live) for (const m of c.watch || []) out.push({w:.5 - m.p / 10, cls:"pk", lg:LG, tag:m.tag, txt:m.txt, sub:`${lab(g)} · ${g.detail || "LIVE"}`});
+      if (live) for (const m of c.watch || []) watch.push({w:.5 - m.p / 10, cls:"pk", lg:LG, tag:m.tag, txt:m.txt, sub:`${lab(g)} · ${g.detail || "LIVE"}`});
       for (const m of c.ms) out.push({w:(live ? 1 : pre ? 5 : 4) + (m.top ? -0.5 : 0.5) - m.tier / 20, cls:m.top ? "top" : "", lg:LG, tag:m.crossed ? "MILESTONE" : "CLOSE", txt:m.txt, sub:`${lab(g)} · ${st}`});
     }
+    out.push(...watch.sort((x, y) => x.w - y.w).slice(0, LIVE_WATCH.top));
     for (const it of RES[lg].items){
       if (!it.rows) continue; const f = gameFrac(lg, it.g), done = !!it.done;
       for (const r of it.rows){

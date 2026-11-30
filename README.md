@@ -104,5 +104,5 @@ No JSON contracts changed. The page reads the existing `status.json` `errors` li
 - The split does **not** move the score: fed into the projection it didn't beat the existing teammate-out estimate in the
   Nov 8-28 backtest (Brier 0.24279 vs 0.24274 on 11,386 props). `WW_ON` in index.html re-enables it for a later re-test.
 - **Live watches (ticker, pink)**: while a game is live. NBA: 5+ rebounds or 5+ assists = double-double watch, 5+ of both =
-  triple-double watch. NFL: 50+ rushing or receiving yards = 100-yard watch. Each shows its chance to get there (same live model
-  as "chance to cash"). Thresholds: `LIVE_WATCH` in index.html.
+  triple-double watch. NFL: 50+ rushing or receiving yards = 100-yard watch. Only the strongest show: 60%+ for a double-double,
+  25%+ for a triple-double, 45%+ for 100 yards, best 4 per league (same live model as "chance to cash"). Thresholds: `LIVE_WATCH`.
