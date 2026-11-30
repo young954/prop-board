@@ -157,7 +157,8 @@ function legResult(l){
     return v === l.l ? "push" : (v > l.l) === (l.sd === "OVER") ? "win" : "loss";
   }
   const wk = +l.id.slice(1, 3), tm = NFL_TEAMS_FULL[l.t]; if (!tm) return null;
-  const sl = D.nfl_slate[l.id], done = sl ? sl.status === "final" : wk < (+(D.status || {}).nfl_week || 99);
+  // past weeks count as done even when an archived slate snapshot still says "scheduled" (week 7's did, so its legs never graded)
+  const sl = D.nfl_slate[l.id], done = (sl && sl.status === "final") || wk < (+(D.status || {}).nfl_week || 99);
   if (!done) return null;
   const p = Object.values(tm.players || {}).find(q => M.norm(q.n) === M.norm(l.n)); if (!p) return "void";
   const row = (p.logs || []).find(r => r[0] === wk && String(r[16]) === "2026");
@@ -204,11 +205,14 @@ function run(replay){
   const prevLegs = (() => { try { return JSON.parse(fs.readFileSync(LEGS, "utf8")); } catch (e) { return []; } })();
   const liveDays = Object.keys(prev.days || {}).filter(k => !prev.days[k].replay);
   // a replay rebuilds the backtest but never touches live (locked) cards or their legs
-  let days = replay ? {} : (prev.days || {}), legLog = replay ? prevLegs.filter(l => liveDays.includes(l.d)) : prevLegs;
+  // live days' legs are logged once, at lock; a replay never re-logs them (it used to append a fresh copy on every replay)
+  const seen = new Set(), dedupe = L => L.filter(l => { const k = [l.d, l.id, l.n, l.k, l.l, l.sd].join("|"); return !seen.has(k) && seen.add(k); });
+  let days = replay ? {} : (prev.days || {}), legLog = dedupe(replay ? prevLegs.filter(l => liveDays.includes(l.d)) : prevLegs);
+  const liveNflWeeks = new Set(legLog.filter(l => liveDays.includes(l.d) && l.lg === "nfl").map(l => +l.id.slice(1, 3)));
   const today = ET(Date.now());
   if (replay){
-    const allDays = [...new Set(Object.keys(D.props).filter(id => D.props[id].lg === "nba").map(id => id.slice(0, 10)))].filter(d => d < today).sort();
-    const nflWeeks = [...new Set(Object.keys(D.props).filter(id => /^w\d+/.test(id)).map(id => +id.slice(1, 3)))].filter(w => w < (+(D.status || {}).nfl_week || 99)).sort((a, b) => a - b);
+    const allDays = [...new Set(Object.keys(D.props).filter(id => D.props[id].lg === "nba").map(id => id.slice(0, 10)))].filter(d => d < today && !liveDays.includes(d)).sort();
+    const nflWeeks = [...new Set(Object.keys(D.props).filter(id => /^w\d+/.test(id)).map(id => +id.slice(1, 3)))].filter(w => w < (+(D.status || {}).nfl_week || 99) && !liveNflWeeks.has(w)).sort((a, b) => a - b);
     const saveGames = D.games;
     // NBA: one card per day using only box scores from earlier days; learning adds each day after it finishes
     for (const d of allDays){

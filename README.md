@@ -90,6 +90,7 @@ No JSON contracts changed. The page reads the existing `status.json` `errors` li
 ## Parlay Lab log
 
 - 2026-11-29 (day 1): grading fix: once a parlay lost early, its other legs were never graded (4 of 16 Nov 28 legs stuck "open" on final games). Settled parlays now keep grading their open legs; records and P/L unchanged, legs-hit counts now complete (live 9/16). Backtest unchanged (40-104, +$408 fresh replay). No setting changes: only 1 live day (323 graded legs, all NBA, one slate), too little to tune on.
+- 2026-11-30 (day 2): two leg-log fixes, no setting changes. (1) Every `--replay` re-logged the live days' legs, so Nov 28 sat in archive/parlay_legs.json 4-5 times (3,205 rows, 696 real) and the learning over-weighted that one slate; the replay now skips live days (and NFL weeks already played live) and the log is de-duplicated (Nov 28: 696, Nov 29: 1,094). (2) NFL week 7's 471 backtest legs and its card never graded (an archived slate snapshot still said "scheduled"); past weeks now count as done. Week 7 went 0-4, so the backtest is now 43-104, +$598 (was 43-100, +$638); that is a correction, not tuning. Live so far 1-7, -$39.68, legs 21/32. Graded live legs (1,688, 2 days) hit 48.8% NBA vs 52.4% expected, but the top legs (model 60%+) hit 68% on 111 NBA legs; NBA Over points 36% live vs 54% backtest. Too few days and the patterns conflict with the backtest, so no threshold moves.
 
 ## Nov 29, 2026: run defense (NFL) and teammate out (NBA)
 
