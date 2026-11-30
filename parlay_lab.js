@@ -99,7 +99,10 @@ function build(cands){
   let best = null;
   for (const id of new Set(ok.map(c => c.id))){
     const legs = [], seen = new Set();
-    for (const c of ok.filter(c => c.id === id).sort((a, b) => b.pa - a.pa)){ if (legs.length === 4) break; if (seen.has(pkey(c))) continue; seen.add(pkey(c)); legs.push(c); }
+    const rbOver = c => c.lg === "nfl" && (c.k === "ryd" || c.k === "car") && c.sd === "OVER";
+    for (const c of ok.filter(c => c.id === id).sort((a, b) => b.pa - a.pa)){ if (legs.length === 4) break; if (seen.has(pkey(c))) continue;
+      if (rbOver(c) && legs.some(x => rbOver(x) && x.t === c.t)) continue;   // never two rushing Overs from one backfield
+      seen.add(pkey(c)); legs.push(c); }
     if (legs.length < 4) continue;
     const p = legs.reduce((s, l) => s * l.pa, 1); if (!best || p > best.p) best = {legs, p, id};
   }

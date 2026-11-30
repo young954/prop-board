@@ -119,3 +119,5 @@ No JSON contracts changed. The page reads the existing `status.json` `errors` li
   Tested against 2 Overs + 2 Unders (+$67 overall, NFL 0-6) and 4 different stat types (-$78): this version tested best.
 - Backtest after the change (`node parlay_lab.js --replay`): all 42-101, legs 70.0%, +$601 (before the split: 41-103, +$462).
   NBA Mixed 7-20 +$81, NFL Mixed 3-4 +$150 (7 weeks: small sample).
+- **⚠️ Same backfield (NFL Edge Finder)**: when two running backs from one team both lean Over on rushing yards or carries,
+  both cards say "⚠️ Same backfield as …: take one Over, not both". Parlay Lab's Same game parlay never takes two such Overs.
