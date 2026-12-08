@@ -192,7 +192,9 @@ function summarize(days, legLog){
   for (const d of Object.values(days)) for (const P of d.parlays){ if (P.res === "open" || !P.res) continue;
     const pre = d.replay ? "replay|" : "live|";
     add(pre + P.name, P); add(pre + "All", P);
-    for (const lg of new Set(P.legs.map(l => l.lg))){ add(lg + "|" + pre + P.name, P); add(lg + "|" + pre + "All", P); } }
+    // a league's record only counts that league's own cards; a card locked before the split (NBA and NFL legs together) goes in "mixed"
+    const lgs = new Set(P.legs.map(l => l.lg)), lgKey = lgs.size === 1 ? [...lgs][0] : "mixed";
+    add(lgKey + "|" + pre + P.name, P); add(lgKey + "|" + pre + "All", P); }
   for (const x of Object.values(rec)) x.pl = +x.pl.toFixed(2);
   const adj = learn(legLog), cal = {};
   for (const [k, v] of Object.entries(adj)) if (v.n >= 30) cal[k] = {n: v.n, hit: +v.hit.toFixed(3), p: +v.p.toFixed(3)};

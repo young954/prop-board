@@ -216,7 +216,7 @@ footer a{color:var(--court)}
 .pl-c{border:1px solid var(--line);border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:6px}
 .pl-c.win{border-color:var(--hit);background:var(--hit-soft)}.pl-c.loss{opacity:.8}
 .pl-h{display:flex;justify-content:space-between;gap:8px;align-items:baseline}.pl-h b{font-size:15px}
-.pl-x{font:700 13px var(--mono)}.pl-why{font-size:12px;color:var(--muted)}
+.pl-x{font:700 13px var(--mono)}.pl-why{font-size:12px;color:var(--muted)}.pl-mix{color:var(--warn,#b7791f);margin-top:2px}
 .pl-c ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px;font-size:13px}
 .pl-c li{display:grid;grid-template-columns:18px 1fr auto;gap:6px;align-items:baseline}
 .pl-c li .o{font:600 11px var(--mono);color:var(--muted)}
@@ -2121,9 +2121,11 @@ async function careerMs(lg, g, box){
         const inc = await logHas(lg, p.id, g.id);
         if (inc){ const f = await careerOf(lg, p.id, true); career = 0; for (const path of paths) career += (f && f[path]) || 0; before = career - tonight; after = career; }
       }
-      const crossed = Math.floor(after / step) > Math.floor(before / step);
+      // a career total at or below zero (a backup with -1 career rushing yards) has no milestone to chase
+      if (after <= 0) continue;
+      const crossed = Math.floor(after / step) > Math.floor(before / step) && before >= 0;
       const T = crossed ? Math.floor(after / step) * step : (Math.floor(after / step) + 1) * step;
-      if (!crossed && T - after > near) continue;
+      if (T <= 0 || (!crossed && T - after > near)) continue;
       out.push({n:p.n, t:p.t, k, l:plural, one, crossed, T, tonight, after, need:T - after, tier:crossed ? 1 : 0, top:crossed,
         txt:crossed ? `${p.n} reached ${fmtN(T)} career ${plural}` : `${p.n} is ${fmtN(T - after)} ${T - after === 1 ? one : plural} from ${fmtN(T)} career`});
     }
@@ -2160,7 +2162,7 @@ async function loadPre(lg, g){
       if (!p.car) continue;
       for (const [k, plural, one, step, near, paths] of spec){
         let career = 0, ok = true; for (const path of paths){ if (p.car[path] == null) ok = false; career += p.car[path] || 0; }
-        if (!ok) continue;
+        if (!ok || career <= 0) continue;   // no milestone for a career total at or below zero
         const T = (Math.floor(career / step) + 1) * step, need = T - career;
         if (need > near) continue;
         out.push({n:p.n, t:p.t, k, l:plural, one, crossed:false, T, tonight:0, after:career, need, tier:0, top:false, pre:true, txt:`${p.n} is ${fmtN(need)} ${need === 1 ? one : plural} from ${fmtN(T)} career`});
@@ -2270,13 +2272,35 @@ setTimeout(tkRender, 500);
 
 /* live meter for the streak cards: where the player is tonight against what keeps the streak alive */
 const SK_GOAL = {pts:[20, "pts"], reb:[10, "reb"], ast:[8, "ast"], tp:[3, "3PM"], td:[1, "TD"], ry:[100, "rush yds"], cy:[100, "rec yds"]};
+/* box-score-only loads for the streak meters: the ticker loads at most 10 games from the last 3 days (with career
+   milestones, which is slow), so earlier games in a long NFL week (Thursday, Friday) never got stats. This fetches just
+   the box score, one request per game, 2 at a time, and redraws once the queue is empty. */
+const SKBOX = {}, SKQ = []; let skRun = 0;
+function skNeed(lg, g){
+  const k = lg + g.id, b = SKBOX[k];
+  if (b && (b.busy || (b.done && b.tot) || Date.now() - b.at < 60000)) return;
+  if (!SKQ.some(x => x.k === k)) SKQ.push({k, lg, g});
+  skPump();
+}
+function skPump(){
+  while (skRun < 2 && SKQ.length){
+    const {k, lg, g} = SKQ.shift(), b = (SKBOX[k] ||= {at:0}); b.busy = true; skRun++;
+    espn(`${API[lg]}summary?event=${g.id}`).then(j => { b.tot = boxTotals(lg, parseBox(lg, j)); b.done = !!g.done || g.state === "post"; })
+      .catch(() => {}).finally(() => { b.busy = false; b.at = Date.now(); skRun--;
+        if (SKQ.length) skPump(); else if (!skRun) { try { render(lg); } catch (e) {} } });
+  }
+}
 window.PB_skMeter = (lg, team, name, start, cat) => {
   const t0 = start ? Date.parse(start) : NaN;
   const g = (S[lg].games || []).find(x => (x.away.ab === team || x.home.ab === team) && (isNaN(t0) || Math.abs(Date.parse(x.start) - t0) < 12 * 3600e3));
   if (!g || g.state === "pre") return "";
-  const c = MS[lg + g.id], done = !!g.done || g.state === "post";
-  if (!c || !c.tot) return `<div class="stk-mt"><span class="muted">Tonight: loading his stats…</span></div>`;
-  const p = c.tot.find(x => x.t === team && norm(x.n) === norm(name));
+  const c = MS[lg + g.id], b = SKBOX[lg + g.id], done = !!g.done || g.state === "post", when = done ? "Last game" : "Tonight";
+  const tot = (c && c.tot && c.tot.length ? c.tot : null) || (b && b.tot && b.tot.length ? b.tot : null);
+  if (!tot){
+    if (!b || b.at === 0 || b.busy || Date.now() - b.at >= 60000) skNeed(lg, g);
+    return `<div class="stk-mt"><span class="muted">${b && b.at && !b.busy ? `${when}: stats not available yet` : `${when}: loading his stats…`}</span></div>`;
+  }
+  const p = tot.find(x => x.t === team && norm(x.n) === norm(name));
   const v = p ? p.v : {}, key = {ry:"ryd", cy:"recyd"}[cat] || cat;
   let now, goal, unit, txt, pct;
   if (cat === "dd"){
@@ -2287,7 +2311,7 @@ window.PB_skMeter = (lg, team, name, start, cat) => {
     [goal, unit] = SK_GOAL[cat] || [1, ""]; now = v[key] || 0; pct = Math.min(1, now / goal); txt = `${now} / ${goal} ${unit}`;
   }
   const hit = now >= goal, st = !p ? (done ? "Didn't play" : "Not in the box score yet") : hit ? "✓ Streak alive" : done ? "✗ Streak ended" : `${cat === "dd" ? "needs 10+ in two" : (goal - now) + " to go"}`;
-  return `<div class="stk-mt ${hit ? "hit" : done ? "miss" : "go"}"><div class="stk-bar"><span style="width:${Math.round(pct * 100)}%"></span></div><span class="stk-mv">Tonight: <b>${esc(txt)}</b> · ${esc(st)}</span></div>`;
+  return `<div class="stk-mt ${hit ? "hit" : done ? "miss" : "go"}"><div class="stk-bar"><span style="width:${Math.round(pct * 100)}%"></span></div><span class="stk-mv">${when}: <b>${esc(txt)}</b> · ${esc(st)}</span></div>`;
 };
 /* game status for the streak cards: live score while it's on, final score when it's over */
 window.PB_gameStatus = (lg, team, start) => {
@@ -3613,6 +3637,7 @@ let VIEW = "all", OPEN = null, SHOWN = [];
 // the lab follows the NBA / NFL tab: each side shows only parlays and legs from its own league
 const LG = () => { const t = document.getElementById("tab-nfl"); return t && !t.hidden ? "nfl" : "nba"; };
 const DAYS = {nba: null, nfl: null};
+const mixedLg = P => !P.lg && new Set(P.legs.map(l => l.lg)).size > 1;   // cards locked before the per-league split
 const hasLg = (d, lg) => d.parlays.some(P => P.lg ? P.lg === lg : P.legs.some(l => l.lg === lg)) || (d.pool || []).some(l => l.lg === lg);
 for (const id of ["tb-nba", "tb-nfl"]){ const b = document.getElementById(id); if (b) b.addEventListener("click", () => setTimeout(() => { if (DATA){ DAY = null; OPEN = null; draw(); } }, 0)); }
 let EDITS = {}; try { EDITS = JSON.parse(localStorage.getItem("pb-pl-edits") || "{}"); } catch (e) {}
@@ -3699,7 +3724,7 @@ function card(P, i){
       ${open ? `<li class="pl-alts">${alts.length ? alts.map(c => `<button type="button" data-pl-act="pick" data-i="${i}" data-li="${li}" data-key="${esc(lkey(c))}"><b>${esc(c.n)}</b> ${c.sd === "OVER" ? "Over" : "Under"} ${c.l} ${esc(c.lbl)}<span>${Math.round(c.p * 100)}% · ${ml(c.o)} ${esc(c.bk || "")}${P.sgp ? "" : " · " + esc(c.t) + " vs " + esc(c.opp)}</span></button>`).join("") : `<p class="pl-note">No other ${P.sgp ? "legs in this game" : "games"} with a 50%+ leg left${VIEW === "all" ? "" : " on this side"}.</p>`}</li>` : ""}`;
   };
   return `<article class="pl-c ${res}"><div class="pl-h"><b>${esc(P.name)}${P.edited ? ' <small class="pl-ed">edited</small>' : ""}</b><span class="pl-x">${P.dec.toFixed(2)}x · ${(P.p * 100).toFixed(1)}%</span></div>
-    <div class="pl-why">${esc(P.why)}${P.custom || P.edited ? " · your version, not in the mock record" : ""}</div>
+    <div class="pl-why">${esc(P.why)}${P.custom || P.edited ? " · your version, not in the mock record" : ""}</div>${mixedLg(P) ? `<div class="pl-why pl-mix">Locked before NBA and NFL got separate cards, so it mixes both leagues. Kept as it was locked, and left out of each league's record.</div>` : ""}
     <ul>${P.legs.map(leg).join("")}</ul>
     <div class="pl-r ${res === "win" ? "w" : res === "loss" ? "l" : ""}">${res === "open" ? `Pending · $${DATA.stake} pays $${(DATA.stake * P.dec).toFixed(2)} if all ${P.legs.length} hit` : res === "win" ? "Cashed " + money(P.pl) : res === "loss" ? "Lost " + money(P.pl) : "Push"}</div>
     <div class="pl-a">${P.edited ? `<button type="button" data-pl-act="reset" data-i="${i}">Reset</button>` : ""}<button type="button" data-pl-act="copy" data-i="${i}" aria-label="Copy ${esc(P.name)} parlay">Copy</button><button type="button" data-pl-act="share" data-i="${i}" aria-label="Share ${esc(P.name)} parlay">Share</button></div></article>`;
