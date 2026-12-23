@@ -310,17 +310,21 @@ def step_games_and_slate(games, slate, market, injuries):
 
 
 def step_upcoming(slate):
-    """Next 7 days of scheduled games (teams, tip-off, DraftKings lines via ESPN) so the slate can page ahead."""
-    n = 0
+    """Next 7 days of scheduled games (teams, tip-off, DraftKings lines via ESPN) so the slate can page ahead.
+    Games ESPN has moved or dropped, and "TBD" placeholders (NBA Cup), are cleared out: the B2B tag reads this list."""
+    n, listed, loaded = 0, set(), set()
     for k in range(1, 8):
         ymd = (dt.date.fromisoformat(TODAY) + dt.timedelta(days=k)).strftime("%Y%m%d")
         sb = soft(SB + "scoreboard?dates=" + ymd, f"Scoreboard {ymd}")
+        if sb and sb.get("events"):
+            loaded.add(f"{ymd[:4]}-{ymd[4:6]}-{ymd[6:]}")
         for ev in (sb or {}).get("events") or []:
             if dig(ev, "status", "type", "state") != "pre":
                 continue
             gid, a, h, t = game_id(ev)
-            if gid[:10] <= TODAY:
+            if gid[:10] <= TODAY or "TBD" in (a, h):
                 continue
+            listed.add(gid)
             o = odds({"pickcenter": ev["competitions"][0].get("odds") or []}) or {}
             sl = {"away": a, "awayName": t["away"]["team"].get("shortDisplayName", ""), "home": h,
                   "homeName": t["home"]["team"].get("shortDisplayName", ""), "start": iso_z(ev["date"]),
@@ -337,6 +341,14 @@ def step_upcoming(slate):
                 n += 1
     if n:
         notes.append(f"{n} upcoming games on the schedule")
+    # a past game still "scheduled" two days later was never played on that date
+    stale = (dt.date.fromisoformat(TODAY) - dt.timedelta(days=2)).isoformat()
+    gone = [g for g, v in slate.items() if v.get("status") == "scheduled" and
+            ("TBD" in (v["away"], v["home"]) or g[:10] <= stale or (g[:10] in loaded and g not in listed))]
+    for g in gone:
+        del slate[g]
+    if gone:
+        notes.append(f"{len(gone)} moved or placeholder games cleared from the schedule")
 
 
 def step_props(props, tonight):
