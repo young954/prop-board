@@ -15,7 +15,7 @@ function loadModel(){
   const a = html.indexOf("/* ---------- Prop Edge Finder");
   const s = html.indexOf("const norm =", a), e = html.indexOf("function build(){", s);
   if (a < 0 || s < 0 || e < 0) throw new Error("Edge Finder code not found in index.html");
-  const code = html.slice(s, e) + "\nreturn {D, prep, evaluate, rowsOf, MODEL, dec, imp, norm, EV_MIN, pOver};";
+  const code = html.slice(s, e) + "\nreturn {D, prep, evaluate, rowsOf, MODEL, dec, imp, norm, pOver, fairOf, trueP};";
   return new Function("fetch", "document", code)(null, null);
 }
 const M = loadModel(), D = M.D;
@@ -72,23 +72,9 @@ function candidates(ids, slateOf, adj){
   return out;
 }
 
-/* ---- fair chances from the sportsbooks ----
-   Each book's Over/Under pair, with its margin removed, says what average it expects. We average those across the books and read
-   the chance of any posted line off that average. Graded at lock-time prices Nov 4 - Dec 21 this was right at every level (legs called
-   60% hit 60%, 63% hit 63%), while the model's disagreements with the books added nothing (NBA) or pointed the wrong way (NFL). */
+/* ---- fair chances from the sportsbooks: shared with the Edge Finder (fairOf and trueP in index.html) ---- */
 const PTS = /^(pts|pr|pa|pra)$/, YDS = /^(pyd|ryd|recyd|car)$/;
-function fairOf(lg, row){
-  const key = row[2], S = M.MODEL[lg]; if (!S.stats[key]) return null;
-  const count = S.count.has(key), bs = (row[10] || []).filter(b => b[1] != null && b[2] != null && b[3] != null && b[1] % 1 !== 0);
-  if (!bs.length) return null;
-  const sd = l => count ? 0 : S.sd(key, l);
-  const mus = bs.map(b => { const o = M.imp(b[2]), pm = o / (o + M.imp(b[3])); let lo = .02, hi = 4 * b[1] + 10;
-    for (let i = 0; i < 32; i++){ const m = (lo + hi) / 2; if (M.pOver(m, sd(b[1]), b[1], count) < pm) lo = m; else hi = m; } return (lo + hi) / 2; });
-  const mu = mus.reduce((a, b) => a + b, 0) / mus.length;
-  return {n: bs.length, bs, over: l => M.pOver(mu, sd(l), l, count)};
-}
-// NBA points favorites (points, and points + anything) cash far less than priced: 51% vs 58% on 850 graded legs, in both halves
-const trueP = (lg, key, p) => lg === "nba" && PTS.test(key) ? .5 + (p - .5) * .4 : p;
+const {fairOf, trueP} = M;
 function fairCandidates(ids, slateOf){
   const out = [];
   for (const id of ids){

@@ -146,3 +146,14 @@ Steady 2 legs, Sharp the next 3, Mixed the best 4 (one Over, one Under at least)
 hit live) with its chance now stated from the books. Replay on the same live days: 30-74 against 25.9 expected wins, -$48 (old builder: 11-80, -$366).
 The rules were chosen partly on these same days, so the live record from Dec 23 is the real test. No positive edge is proven: expect a small loss over time.
 Records are kept apart: `live|` = new builder, `old|` = first builder, `replay|` = first builder's backtest.
+
+## Edge Finder: ranked by the sportsbooks' average (Dec 22, 2026)
+
+Replaces the "edge score" ranking of the Nov 17 upgrade, for the reasons in the Parlay Lab section above.
+
+- **Chance** = `fairOf` in index.html (3+ books, margin removed, averaged; NBA points favorites marked down by `trueP`). Parlay Lab uses the same function.
+- **Fair price** = best price at the line is at most 1.5% worse than that chance is worth (`MAX_COST`). Default list: fairly priced props, likeliest first.
+  Test at lock-time prices, Nov 4 - Dec 21, 50%+ sides: NBA props within 1.5% of fair returned about +2% per $1 (se ~3%), those 4%+ worse about -4%.
+- Filter values kept so the toolbar chip works: 2 = Fair price (default), 5 = Better than fair, 0 = Every prop.
+- `evaluate` (the projection) is unchanged and still feeds each card's stats and Parlay Lab's Same game picks. It no longer moves the ranking.
+- The record line counts every fairly priced NBA prop on finished games at the last pre-game prices.

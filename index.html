@@ -2583,7 +2583,8 @@ const QUESTIONABLE = 3;
    (fit to Nov 20, tested Nov 21-27): Brier 0.2438 vs the books' own no-vig price 0.2445 and the old fit 0.2442. Inputs, in order: market logit, projection-minus-market logit,
    season hit rate at the line, last-10 hit rate at the line, median vs line, minutes trend, home, points-type stat. */
 const CAL = {b:-0.0381, w:[1.1281, 0.5733, -0.0897, -0.7577, 0.1425, -0.1733, -0.0145, -0.1523], n:19340, from:"Oct 25", to:"Nov 27"};
-const EV_MIN = 0.05;       // a pick needs +5% expected value at the best available price (holdout: +6.7% ROI at 5-6%, +4% at 3%)    // points of probability taken off an Over when the player is questionable
+const MIN_BOOKS = 3;       // sportsbooks needed before their average is trusted
+const MAX_COST = 0.015;    // a price up to 1.5% worse than fair still counts as "fair"
 
 const MODEL = {
   nba: {
@@ -2843,6 +2844,32 @@ function evaluate(lg, id, g, row){
     mu0, mu, tags, lineMove, start: g.start, sd: sd0, runD, ww};
 }
 
+/* ---- fair chance from the sportsbooks (used by the Edge Finder and Parlay Lab) ----
+   Each book's Over/Under pair, with its margin removed, says what average it expects. We average those across the books and read the
+   chance of any line off that. Graded at pre-game prices Nov 4 - Dec 21, 2026: right at every level (60% legs hit 60%). The projection
+   above, where it disagreed with the books, added nothing (NBA) or pointed the wrong way (NFL), so it is context, not the ranking. */
+function fairOf(lg, row){
+  const key = row[2], S = MODEL[lg]; if (!S.stats[key]) return null;
+  const count = S.count.has(key), bs = (row[10] || []).filter(b => b[1] != null && b[2] != null && b[3] != null && b[1] % 1 !== 0);
+  if (!bs.length) return null;
+  const sd = l => count ? 0 : S.sd(key, l);
+  const mus = bs.map(b => { const o = imp(b[2]), pm = o / (o + imp(b[3])); let lo = .02, hi = 4 * b[1] + 10;
+    for (let i = 0; i < 32; i++){ const m = (lo + hi) / 2; if (pOver(m, sd(b[1]), b[1], count) < pm) lo = m; else hi = m; } return (lo + hi) / 2; });
+  const mu = mus.reduce((a, b) => a + b, 0) / mus.length;
+  return {n: bs.length, bs, over: l => pOver(mu, sd(l), l, count)};
+}
+// NBA points favorites (points, and points + anything) cash far less than priced: 51% vs 58% on 850 graded legs, in both halves
+const trueP = (lg, key, p) => lg === "nba" && /^(pts|pr|pa|pra)$/.test(key) ? .5 + (p - .5) * .4 : p;
+// the pick for one prop at its main line: the fairly priced side with the better chance, else the better-priced side
+function fairPick(lg, row){
+  const F = fairOf(lg, row), line = row[3]; if (!F || F.n < MIN_BOOKS) return null;
+  const o = F.over(line), sides = [];
+  for (const side of ["OVER", "UNDER"]){
+    const qs = F.bs.filter(b => b[1] === line).map(b => [b[0], side === "OVER" ? b[2] : b[3]]).sort((a, b) => dec(b[1]) - dec(a[1])); if (!qs.length) continue;
+    const p = trueP(lg, row[2], side === "OVER" ? o : 1 - o), ev = p * dec(qs[0][1]) - 1;
+    sides.push({side, p, ev, price: qs[0][1], bestBk: qs[0][0], shop: qs, books: F.n, fair: ev >= -MAX_COST && p >= .5}); }
+  return sides.sort((a, b) => b.fair - a.fair || (a.fair ? b.p - a.p : b.ev - a.ev))[0] || null;
+}
 const rowsOf = doc => {   // a Kalshi row is dropped when a sportsbook already has that player and stat (names differ by accents)
   const rs = doc.rows || [], have = new Set(rs.filter(r => r[6] !== "Kalshi").map(r => r[0] + "|" + norm(r[1]) + "|" + r[2]));
   return rs.filter(r => r[6] !== "Kalshi" || !have.has(r[0] + "|" + norm(r[1]) + "|" + r[2]));
@@ -2854,7 +2881,10 @@ function build(){
     const sl = lg === "nba" ? D.slate : D.nfl_slate, out = []; let skipped = 0;
     for (const [id, doc] of Object.entries(D.props || {})){
       if (!doc || doc.lg !== lg || !sl || !sl[id] || sl[id].status !== "scheduled") continue;
-      for (const row of rowsOf(doc)){ let r; try { r = evaluate(lg, id, sl[id], row); } catch (e) { r = {skip:1}; } if (r.skip) skipped++; else out.push({...r, lg, asof: doc.asof, wk: sl[id].week}); }
+      for (const row of rowsOf(doc)){ let r; try { r = evaluate(lg, id, sl[id], row); } catch (e) { r = {skip:1}; } if (r.skip){ skipped++; continue; }
+        const f = fairPick(lg, row), flip = f && f.side !== r.side;   // the books' average picks the side; our projection stays as context
+        out.push({...r, lean: r.edge >= 2 ? r.side : null, leanBy: r.edge, steps: flip ? r.steps.map(x => ({...x, d: -x.d})) : r.steps,
+          ...(f || {p: r.pmSide, ev: r.pmSide * dec(r.price) - 1, books: (row[10] || []).length, fair: false}), lg, asof: doc.asof, wk: sl[id].week}); }
     }
     if (lg === "nfl"){   // ⚠️ two running backs from one backfield both on rushing Overs: they split the carries, so both rarely hit
       const rb = out.filter(r => (r.key === "ryd" || r.key === "car") && r.side === "OVER" && /^(RB|FB)$/.test(String((NFL_P[norm(r.name) + "|" + r.team] || {}).pos || "")));
@@ -2864,44 +2894,30 @@ function build(){
     const days = daysOf(lg); if (!days.includes(ST[lg].day)) ST[lg].day = lg === "nfl" && days.includes(String(wkNow)) ? String(wkNow) : days[0] || "";
   }
 }
-/* ---- the model's own record: replay finished NBA games with only the box scores known before tip ---- */
+/* ---- the record of the fairly priced picks shown here, on finished NBA games at their last pre-game prices ---- */
 let REC = null;
 function computeRec(){
-  const saveG = D.games || {}, sl = D.slate || {}, out = {};
-  const ids = Object.keys(D.props || {}).filter(id => D.props[id].lg === "nba" && saveG[id] && saveG[id].players && sl[id]).sort();
-  const byDate = {}; for (const id of ids) (byDate[id.slice(0, 10)] ||= []).push(id);
-  for (const d of Object.keys(byDate).sort()){
-    const sub = {}; for (const [k, v] of Object.entries(saveG)) if ((v.date || k.slice(0, 10)) < d) sub[k] = v;
-    D.games = sub; prep();
-    const day = out[d] = {w:0, l:0, u:0};
-    for (const id of byDate[d]){
-      const g = saveG[id];
-      for (const row of rowsOf(D.props[id])){
-        let r; try { r = evaluate("nba", id, sl[id], row); } catch (e) { continue; }
-        if (!r || r.skip || r.noBook || r.ev < EV_MIN || r.edge < 2) continue;
-        const pl = g.players.find(p => norm(p.n) === norm(row[1]) && p.t === row[0]); if (!pl) continue;
-        const v = MODEL.nba.stats[row[2]].f(pl); if (v === row[3]) continue;
-        const won = (v > row[3]) === (r.side === "OVER");
-        if (won){ day.w++; day.u += dec(r.price) - 1; } else { day.l++; day.u -= 1; }
-      }
+  const out = {w:0, l:0, u:0, p:0, from:null};
+  for (const id of Object.keys(D.props || {}).sort()){
+    const g = (D.games || {})[id]; if (D.props[id].lg !== "nba" || !g || !g.players) continue;
+    for (const row of rowsOf(D.props[id])){
+      const S = MODEL.nba.stats[row[2]], f = S && fairPick("nba", row); if (!f || !f.fair) continue;
+      const pl = g.players.find(p => norm(p.n) === norm(row[1]) && p.t === row[0]); if (!pl || !(pl.min > 0)) continue;
+      const won = (S.f(pl) > row[3]) === (f.side === "OVER"); out.from ||= id.slice(0, 10); out.p += f.p;
+      if (won){ out.w++; out.u += dec(f.price) - 1; } else { out.l++; out.u -= 1; }
     }
   }
-  D.games = saveG; prep();
-  const sum = ds => ds.reduce((a, d) => ({w:a.w + out[d].w, l:a.l + out[d].l, u:a.u + out[d].u}), {w:0, l:0, u:0});
-  const dates = Object.keys(out).sort(), last7 = dates.slice(-7);
-  return {all: sum(dates.filter(d => d <= "2026-11-16")), live: sum(dates.filter(d => d > "2026-11-16")), last7: sum(last7), from: dates[0], days: out};
+  return out;
 }
 function recHtml(){
-  const t = (x, lbl) => { const b = x.w + x.l; if (!b) return `<b>${lbl}</b>: no graded picks yet`; const roi = x.u / b * 100;
-    return `<b>${lbl}</b>: ${x.w}-${x.l} (${Math.round(x.w / b * 100)}%), <span class="${roi >= 0 ? "up" : "dn"}">${roi >= 0 ? "+" : ""}${f1(roi)}% per $1</span> on ${b} picks`; };
-  return `Model record on the picks shown here (EV +5% or more at the best price): ${t(REC.live, "Live since Nov 17")} · ${t(REC.all, "Replay Oct 20–Nov 16")}. <span class="muted">The replay uses games the model was fitted on, so treat it as a sanity check; the live record is the real test.</span>`;
+  const n = REC.w + REC.l; if (!n) return `<span class="muted">No graded picks yet.</span>`; const roi = REC.u / n * 100;
+  return `<b>How these picks have done</b> (fairly priced, since ${new Date(REC.from + "T12:00:00").toLocaleDateString("en-US", {month:"short", day:"numeric"})}): we said <b>${Math.round(REC.p / n * 100)}%</b>, they hit <b>${Math.round(REC.w / n * 100)}%</b> (${REC.w}-${REC.l}), <span class="${roi >= 0 ? "up" : "dn"}">${roi >= 0 ? "+" : ""}${f1(roi)}% per $1</span>. <span class="muted">Every fairly priced prop is counted. The books keep a small edge, so expect a small loss over time.</span>`;
 }
 const dayKey = (lg, r) => lg === "nba" ? etDay(r.start) : String(r.wk);
 const daysOf = lg => [...new Set(RES[lg].map(r => dayKey(lg, r)))].sort();
 const dayLbl = (lg, d) => lg === "nba" ? new Date(d + "T12:00:00").toLocaleDateString("en-US", {weekday:"short", month:"short", day:"numeric"}) : "Week " + d;
 
 /* ---- UI ---- */
-const CONF = ["Low", "Medium", "High"];
 function card(r){
   const top = [...r.steps].sort((a, b) => Math.abs(b.d) - Math.abs(a.d)).filter(x => Math.abs(x.d) >= .3).slice(0, 3);
   const pt = d => `<span class="pe-pt ${d > .2 ? "pos" : d < -.2 ? "neg" : "zero"}">${d > 0 ? "+" : ""}${f1(d)} pts</span>`;
@@ -2910,18 +2926,18 @@ function card(r){
   const projLine = `Projection ${f1(r.mu0)} season → ${f1(r.mu)} after form, matchup, workload and injuries (line ${r.line}).`;
   return `<article class="pe-c ${cls}">
     <div class="pe-top"><div><span class="nm">${esc(r.name)}</span><span class="tg">${esc(r.team)}</span>${r.lg === "nba" ? `<i class="b2bs" data-t="${esc(r.team)}" data-d="${etDay(r.start)}"></i>` : ""}<span class="pe-g">vs ${esc(r.opp)}${r.lg === "nba" ? `<i class="b2bs" data-t="${esc(r.opp)}" data-d="${etDay(r.start)}"></i>` : ""} · ${r.start ? etTime(r.start) : ""}</span></div>
-      <div class="pe-sc" title="Edge score: 50 = no edge, higher = bigger gap between the model and the price"><b>${r.score}</b><small>score</small></div></div>
+      <div class="pe-sc" title="The real chance this hits, from the sportsbooks' average with their cut removed"><b>${Math.round(r.p * 100)}%</b><small>chance</small></div></div>
     <div class="pe-pick"><span class="sd">${r.side}</span><b>${r.line}</b> ${esc(r.label)}<span class="od">${ml(r.price)}</span><span class="sr">${esc(r.bestBk ? "best at " + r.bestBk : r.src || "")}</span></div>
     ${r.shop && r.shop.length > 1 ? `<div class="pe-shop">${r.shop.map(([b, q], i) => `<span class="${i ? "" : "best"}">${esc(b)} ${ml(q)}</span>`).join("")}</div>` : ""}
     <div class="pe-hits">${[["L5", r.hits.l5], ["L10", r.hits.l10], ["Season", r.hits.s]].map(([t, h]) => { const q = h[1] ? h[0] / h[1] : 0, sq = r.side === "OVER" ? q : 1 - q; return `<span class="${sq >= .6 ? "g" : sq <= .4 ? "r" : ""}"><small>${t}</small>${r.side === "OVER" ? h[0] : h[1] - h[0]}/${h[1]}</span>`; }).join("")}<em>${r.side === "OVER" ? "over" : "under"} ${r.line}</em></div>
     ${(r.ww || []).map(w => `<div class="pe-ww"><b>Without ${esc(w.mate)}</b> (out): ${f1(w.a)} ${esc(r.label.toLowerCase())} in ${w.n} game${w.n > 1 ? "s" : ""}, over ${r.line} in ${w.hit}/${w.n} · with him ${f1(w.b)} (${w.nw} games) · ${f1(w.min)} min vs ${f1(w.minw)}${w.n < 3 ? " · small sample" : ""}</div>`).join("")}
-    <div class="pe-sum">Model <b>${Math.round(r.pSide * 100)}%</b> vs price <b>${Math.round(r.pmSide * 100)}%</b> · edge <b>${r.edge > 0 ? "+" : ""}${f1(r.edge)} pts</b> · EV <b>${r.ev >= 0 ? "+" : ""}${f1(r.ev * 100)}%</b> per $1</div>
-    <div class="pe-tags"><span class="pe-tag ${r.conf === 2 ? "hi" : ""}">${CONF[r.conf]} confidence · ${r.n} games</span>${r.tags.map(t => `<span class="pe-tag">${esc(t)}</span>`).join("")}${r.lineMove ? `<span class="pe-tag">${esc(r.lineMove)}</span>` : ""}${r.bf ? `<span class="pe-tag bfw" title="Two backs from one team split the carries: when one has a big day the other usually doesn't. Take one of these Overs, not both.">⚠️ Same backfield as ${esc(r.bf.join(", "))}: take one Over, not both</span>` : ""}${r.runD ? `<span class="pe-tag rund ${r.runD.tier}" title="${esc(r.runD.t)} ranks ${r.runD.rank} of ${r.runD.n} at holding running backs under their usual rushing yards">${r.runD.tier === "tough" ? "Tough" : r.runD.tier === "soft" ? "Soft" : "Average"} run D · ${esc(r.runD.t)} #${r.runD.rank}</span>` : ""}</div>
-    <ul class="pe-why">${top.length ? top.map(why).join("") : `<li><span class="muted">No single factor stands out; the model is close to the market price.</span></li>`}</ul>
-    <details><summary>Full breakdown</summary>
+    <div class="pe-sum">Fair price <b>${ml(r.p >= .5 ? -Math.round(100 * r.p / (1 - r.p)) : Math.round(100 * (1 - r.p) / r.p))}</b> · you get <b>${ml(r.price)}</b> · ${r.ev >= 0 ? `<b>${f1(r.ev * 100)}% better</b> than fair` : `${f1(-r.ev * 100)}% worse than fair`}</div>
+    <div class="pe-tags"><span class="pe-tag ${r.fair ? "hi" : ""}">${r.fair ? "Fair price" : r.books >= MIN_BOOKS ? "Overpriced" : "Too few books to judge"}${r.books ? ` · ${r.books} book${r.books > 1 ? "s" : ""}` : ""}</span>${r.lean ? `<span class="pe-tag">Our stats lean ${r.lean === "OVER" ? "Over" : "Under"}</span>` : ""}${r.tags.map(t => `<span class="pe-tag">${esc(t)}</span>`).join("")}${r.lineMove ? `<span class="pe-tag">${esc(r.lineMove)}</span>` : ""}${r.bf ? `<span class="pe-tag bfw" title="Two backs from one team split the carries: when one has a big day the other usually doesn't. Take one of these Overs, not both.">⚠️ Same backfield as ${esc(r.bf.join(", "))}: take one Over, not both</span>` : ""}${r.runD ? `<span class="pe-tag rund ${r.runD.tier}" title="${esc(r.runD.t)} ranks ${r.runD.rank} of ${r.runD.n} at holding running backs under their usual rushing yards">${r.runD.tier === "tough" ? "Tough" : r.runD.tier === "soft" ? "Soft" : "Average"} run D · ${esc(r.runD.t)} #${r.runD.rank}</span>` : ""}</div>
+    <ul class="pe-why">${top.length ? top.map(why).join("") : `<li><span class="muted">No single stat stands out for this one.</span></li>`}</ul>
+    <details><summary>What the stats say</summary>
       <ul class="pe-why" style="margin-top:6px">${r.steps.map(why).join("")}</ul>
       <p class="pe-proj">${esc(projLine)}</p>
-      <p class="pe-mk">Market: ${esc(r.side)} at ${ml(r.price)} implies ${Math.round(r.pmSide * 100)}% after removing the book's margin. Edge = model chance minus that. Contributions above are shown for the ${esc(r.side)} side and already shrunk toward the market because of the sample size (${r.n} games).</p>
+      <p class="pe-mk">Plus points help the ${esc(r.side)}, minus points hurt it (${r.n} games). This is background only: when our stats disagreed with the books this season, the books were right about as often, so it doesn't move the chance above.</p>
     </details></article>`;
 }
 function view(lg){
@@ -2929,30 +2945,30 @@ function view(lg){
   const s = ST[lg], days = daysOf(lg);
   const all = RES[lg].filter(r => dayKey(lg, r) === s.day);
   const stats = [...new Set(all.map(r => r.key))];
-  let list = all.filter(r => r.edge >= s.min && (s.min === 0 || r.ev >= EV_MIN || r.noBook) && (s.side === "all" || r.side === s.side) && (s.stat === "all" || r.key === s.stat)).sort((a, b) => b.score - a.score || b.n - a.n);
+  // min: 0 = everything, 2 = fairly priced (default), 5 = better than fair
+  const sorter = (a, b) => b.fair - a.fair || b.p - a.p || b.ev - a.ev;
+  let list = all.filter(r => (s.min === 0 || (r.fair && (s.min < 5 || r.ev >= 0))) && (s.side === "all" || r.side === s.side) && (s.stat === "all" || r.key === s.stat)).sort(sorter);
   const asofs = all.map(r => Date.parse(r.asof)).filter(Boolean), asof = asofs.length ? new Date(Math.min(...asofs)).toLocaleString("en-US", {timeZone:"America/New_York", month:"short", day:"numeric", hour:"numeric", minute:"2-digit"}) + " ET" : "";
   const bar = `<div class="pe-bar">
     <select id="pe-d-${lg}" aria-label="${lg === "nba" ? "Day" : "Week"}">${days.map(d => `<option value="${esc(d)}" ${d === s.day ? "selected" : ""}>${esc(dayLbl(lg, d))}</option>`).join("")}</select>
     <div class="seg" role="group" aria-label="Side">${["all","OVER","UNDER"].map(v => `<button type="button" data-pe="${lg}|side|${v}" aria-pressed="${s.side === v}">${v === "all" ? "Both sides" : v[0] + v.slice(1).toLowerCase() + "s"}</button>`).join("")}</div>
     <select id="pe-s-${lg}" aria-label="Stat"><option value="all">All stats</option>${stats.map(k => `<option value="${k}" ${k === s.stat ? "selected" : ""}>${esc(MODEL[lg].stats[k].l)}</option>`).join("")}</select>
-    <select id="pe-m-${lg}" aria-label="Minimum edge">${[[0,"Any edge"],[2,"Edge 2+ pts"],[5,"Edge 5+ pts"],[8,"Edge 8+ pts"]].map(([v, t]) => `<option value="${v}" ${v === s.min ? "selected" : ""}>${t}</option>`).join("")}</select></div>`;
+    <select id="pe-m-${lg}" aria-label="Price">${[[2,"Fair price"],[5,"Better than fair"],[0,"Every prop"]].map(([v, t]) => `<option value="${v}" ${v === s.min ? "selected" : ""}>${t}</option>`).join("")}</select></div>`;
   let body;
   if (loadErr && !RES[lg].length) body = `<div class="pb-err"><p>Couldn't load the data this needs (${esc(loadErr)}).</p><button type="button" data-pe="${lg}|retry|1">Try again</button></div>`;
   else if (!RES[lg].length) body = `<p class="muted">No upcoming ${lg.toUpperCase()} props with enough history right now. This fills in once lines are posted for the next games.</p>`;
-  else if (!list.length) body = `<p class="muted">No props clear that filter. Try “Any edge”.</p>`;
+  else if (!list.length) body = `<p class="muted">Nothing clears that filter right now. Try “Every prop”.</p>`;
   else body = `<div class="pe-list">${list.slice(0, s.shown).map(card).join("")}</div>${list.length > s.shown ? `<button type="button" class="pe-more" data-pe="${lg}|more|1">Show more (${list.length - s.shown} left)</button>` : ""}`;
-  el.innerHTML = `<h2 id="pe-h-${lg}">Prop Edge Finder <small>Every upcoming posted prop scored against its price. The score comes from a stated projection, never a “lock” label — open any card to see each reason and its size</small></h2>
-    <details class="pe-how"><summary>How the score works</summary><ol>
-      <li><b>Start from the market.</b> The over/under prices give a chance with the book's margin removed.</li>
-      <li><b>Project the stat.</b> Season average (pulled toward the posted line while the sample is small: the line counts as ${K_PRIOR} games), then ${Math.round(W_FORM * 100)}% weight on the last 5 games, ${Math.round(W_H2H * 100)}% on last year's games against this opponent (2+ games), and a bump if the defense-vs-position sheet names him for that stat (+1% to +6%). <b>NFL running backs' rushing props</b> use the run defense instead: how many rushing yards backs gain against that defense compared with what those same offenses usually gain (up to ±${RUN_CAP * 100}%, half that for carries). Tough run D = the 8 best, soft = the 8 worst.</li>
-      <li><b>Adjust for role.</b> Minutes or touches trend over the last 3 games (capped ±${WK_CAP * 100}%), and teammates listed out who normally carry scoring or targets (capped +${INJ_CAP * 100}%).</li>
-      <li><b>Turn it into a chance.</b> Counting stats use a Poisson curve; points and yards use a normal curve spread from his own game-to-game swings.</li>
-      <li><b>Trust it in proportion to the data.</b> With n games, the model's gap from the market is multiplied by n ÷ (n + ${K_SHRINK}). Early in the season this keeps scores close to the market.</li>
-      <li><b>Questionable players</b> lose ${QUESTIONABLE} points on the Over. Out and Doubtful players are skipped.</li>
-      <li><b>Check it against what really happened</b> (NBA). The projection is re-weighed by a model fitted on ${CAL.n.toLocaleString()} graded props from this season (${CAL.from}–${CAL.to}). It learned three things the books' prices miss: Overs on points props cash less often than priced, a player on a hot streak is usually already priced in (lean Under), and his typical game (median) matters more than his average. Tested on games it never saw, it beat the books' own no-vig prices.</li>
-      <li><b>Shop the line.</b> The pick uses the best price among DraftKings, FanDuel, BetMGM and Caesars at the same line. "Consensus line only" means no book posted that exact price, so those sink to the bottom.</li>
-      <li><b>Score</b> = 50 + 2.5 × expected value (%, at the best price), small bonus for big samples, capped 0–99. It is a ranking aid, not a guarantee.</li></ol></details>
-    <div class="pe-rec" id="pe-rec-${lg}">${lg === "nba" ? (REC ? recHtml() : `<span class="muted">Checking the model's record on finished games…</span>`) : ""}</div>
+  el.innerHTML = `<h2 id="pe-h-${lg}">Prop Edge Finder <small>The likeliest props you can get at a fair price. Chance comes from the sportsbooks' own average with their cut removed, never a “lock” label</small></h2>
+    <details class="pe-how"><summary>How this works</summary><ol>
+      <li><b>Find the real chance.</b> Every price has the book's cut baked in. We remove it at DraftKings, FanDuel, BetMGM and Caesars, then average what's left. At least ${MIN_BOOKS} books must post the prop.</li>
+      <li><b>Check it was right.</b> We graded this on NBA and NFL games since Nov 4 at pre-game prices: props called 60% hit about 60%.</li>
+      <li><b>Mark down NBA points props.</b> Points favorites hit 51% when the price said 58%, so their chance is pulled toward 50%.</li>
+      <li><b>Shop the price.</b> We show the best price at that line. "Fair" means no more than ${MAX_COST * 100}% worse than the real chance is worth.</li>
+      <li><b>Rank by chance.</b> The likeliest fairly priced props come first.</li>
+      <li><b>Our stats are background.</b> Form, matchup, minutes and injuries are in each card. They no longer move the ranking: tested on 14,000+ props, disagreeing with the books added nothing in the NBA and leaned the wrong way in the NFL.</li>
+      <li><b>Out and Doubtful players</b> are skipped. No pick here is a guarantee.</li></ol></details>
+    <div class="pe-rec" id="pe-rec-${lg}">${lg === "nba" ? (REC ? recHtml() : `<span class="muted">Checking the record on finished games…</span>`) : `<b>NFL</b>: graded on the same test since Nov 5, NFL chances were right too, but the sample is smaller, so go lighter.`}</div>
     ${bar}${body}
     <p class="pe-foot">${asof ? `Lines as of ${esc(asof)}. ` : ""}Form data: this season's box scores.${SKIP[lg] ? ` ${SKIP[lg]} props skipped (player out, line far from his usual output, lopsided price, or fewer than 3 games of history).` : ""}${loadErr ? ` Some feeds failed: ${esc(loadErr)}.` : ""}</p>`;
 }
@@ -3302,8 +3318,8 @@ const F = store.get("pb-hero", {}); for (const lg of LG) F[lg] = Object.assign({
 F.nba.fav = F.nfl.fav = favOnly();
 const saveF = () => { store.set("pb-hero", F); store.set("pb-fav-only", F.nba.fav || F.nfl.fav); };
 const HOW = {
-  nba: "<p><b>Most appealing props</b>: players who are active, average 20+ minutes, and cleared a stat line in every one of their recent games against tonight’s opponent. The line shown is just under his lowest output in those games. Cards are ranked by how far his average sits above that line, how steady he is, his minutes (capped at 34) and how many games the sample has (5 games = full credit).</p><p><b>Sample size</b>: most head-to-head samples are only 2–4 games, so they are noisy. Treat these as a short list to check, not a guarantee. “3/3” means 3 of 3 games.</p><p><b>Edge</b> (Prop Edge Finder): the model’s chance of the bet winning minus the chance the price implies, in percentage points. The finder shows 2+ by default; the Edge 5+ chip narrows it to bigger gaps. Each Edge card shows the book it priced from; the “Lines as of” time is under the list. <b>DvP</b>: the opponent’s defense ranks near the top for letting that position score.</p>",
-  nfl: "<p><b>Most appealing props</b>: this week’s players who are not Out or Doubtful and cleared a stat line in each of their last 5 games. At most 3 quarterbacks are shown. Ranked by how far his average sits above the line, how steady he is, and his role.</p><p><b>Sample size</b>: only 5 games of history exist at most, so treat these as a short list to check, not a guarantee.</p><p><b>Edge</b> (Prop Edge Finder): the model’s chance of winning minus the chance the price implies, in percentage points. The finder shows 2+ by default; the Edge 5+ chip narrows it. <b>DvP</b>: named on the defense-vs-position sheet.</p>"
+  nba: "<p><b>Most appealing props</b>: players who are active, average 20+ minutes, and cleared a stat line in every one of their recent games against tonight’s opponent. The line shown is just under his lowest output in those games. Cards are ranked by how far his average sits above that line, how steady he is, his minutes (capped at 34) and how many games the sample has (5 games = full credit).</p><p><b>Sample size</b>: most head-to-head samples are only 2–4 games, so they are noisy. Treat these as a short list to check, not a guarantee. “3/3” means 3 of 3 games.</p><p><b>Chance</b> (Prop Edge Finder): how often this should hit, from the sportsbooks’ average with their cut removed. The finder shows fairly priced props by default; the Better than fair chip narrows it. Each card shows the book with the best price; the “Lines as of” time is under the list. <b>DvP</b>: the opponent’s defense ranks near the top for letting that position score.</p>",
+  nfl: "<p><b>Most appealing props</b>: this week’s players who are not Out or Doubtful and cleared a stat line in each of their last 5 games. At most 3 quarterbacks are shown. Ranked by how far his average sits above the line, how steady he is, and his role.</p><p><b>Sample size</b>: only 5 games of history exist at most, so treat these as a short list to check, not a guarantee.</p><p><b>Chance</b> (Prop Edge Finder): how often this should hit, from the sportsbooks’ average with their cut removed. The finder shows fairly priced props by default; the Better than fair chip narrows it. <b>DvP</b>: named on the defense-vs-position sheet.</p>"
 };
 function mkBar(lg){
   const sec = $(ID[lg].locks).closest("section"); if (!sec || sec.querySelector(".pb-bar")) return;
@@ -3312,7 +3328,7 @@ function mkBar(lg){
   bar.innerHTML = chip("fav", "★ Favorites", "Show only players you starred") +
     (lg === "nba" ? chip("min30", "30+ min", "Only players averaging 30 or more minutes") : "") +
     chip("dvp", "DvP spot", "Only players named on the defense-vs-position sheet") +
-    chip("edge", "Edge 5+ pts", "Prop Edge Finder: only bets where the model beats the price by 5 or more points (default shows 2 or more)") +
+    chip("edge", "Better than fair", "Prop Edge Finder: only props whose best price beats the fair price") +
     (lg === "nfl" ? `<select data-k="pos" aria-label="Position"><option value="">All positions</option><option>QB</option><option>RB</option><option>WR</option><option>TE</option></select>` : "") +
     `<select data-k="sort" aria-label="Sort"><option value="score">Sort: best prop</option>${lg === "nba" ? '<option value="min">Sort: most minutes</option>' : ""}<option value="n">Sort: biggest sample</option></select>` +
     `<button type="button" class="pb-chip" data-k="clear" hidden>Clear</button><button type="button" class="pb-chip" data-k="link" title="Copy a link to this view">Copy link</button><span class="pb-cnt" aria-live="polite"></span>`;
@@ -3387,12 +3403,12 @@ function gameTops(lg){
     if (sm.querySelector(".pb-top")) return;
     const m = /^(\S+) at (\S+)$/.exec(sm.getAttribute("aria-label") || ""); if (!m) return;
     const a = cn(m[1]), h = cn(m[2]);
-    const rows = res.filter(r => r.edge > 0 && ((cn(r.team) === a && cn(r.opp) === h) || (cn(r.team) === h && cn(r.opp) === a))).sort((x, y) => y.score - x.score);
+    const rows = res.filter(r => r.fair && ((cn(r.team) === a && cn(r.opp) === h) || (cn(r.team) === h && cn(r.opp) === a))).sort((x, y) => y.p - x.p);
     const seen = new Set(), top = [];
     for (const r of rows) { if (seen.has(r.name)) continue; seen.add(r.name); top.push(r); if (top.length === 3) break; }
     if (!top.length) return;
     const d = document.createElement("span"); d.className = "pb-top";
-    d.innerHTML = '<span>Top edges</span>' + top.map(r => `<span><i>${esc(r.name.split(" ").slice(-1)[0])}</i> ${esc(String(r.side).slice(0, 1).toUpperCase())}${esc(r.line)} ${esc(r.label)} <b>+${r.edge.toFixed(1)}</b></span>`).join("");
+    d.innerHTML = '<span>Likeliest</span>' + top.map(r => `<span><i>${esc(r.name.split(" ").slice(-1)[0])}</i> ${esc(String(r.side).slice(0, 1).toUpperCase())}${esc(r.line)} ${esc(r.label)} <b>${Math.round(r.p * 100)}%</b></span>`).join("");
     sm.appendChild(d);
   });
 }
@@ -3723,7 +3739,7 @@ function draw(){
       ${sec("live|", "New builder, live since Dec 23") || `<tr><td colspan="5" class="pl-note" style="text-align:left;white-space:normal">New builder: starts Dec 23, no finished parlays yet</td></tr>`}
       ${sec("old|", "Old builder, live Nov 28 to Dec 22 (retired)")}
       ${sec("replay|", "Old builder, backtest on earlier days")}</tbody></table></div>
-    <p class="pl-note">How it picks: every leg's chance is the average of what the sportsbooks' own prices say, with their cut removed. We graded that on every game since Nov 4 and it was right: legs called 60% hit about 60%. Then we take the likeliest legs, skip points props (their favorites cash less than priced) and use the best price we can find. The books still keep a small edge, so expect to lose a little over time. Mock results only, not betting advice.</p>`;
+    <p class="pl-note">How it picks: every leg's chance is the average of what the sportsbooks' own prices say, with their cut removed. We graded that on games since Nov 4 and it was right: legs called 60% hit about 60%. Then we take the likeliest legs, skip points props (their favorites cash less than priced) and use the best price we can find. The books still keep a small edge, so expect to lose a little over time. Mock results only, not betting advice.</p>`;
   document.getElementById("pl-d").onchange = e => { DAY = e.target.value; DAYS[LG()] = DAY; OPEN = null; draw(); };
   prepImages();
 }
