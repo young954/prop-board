@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-/* Parlay Lab: builds four 4-leg mock parlays a day from the board's own Edge Finder model,
-   grades them when games finish, and learns from every graded leg.
+/* Parlay Lab: builds four mock parlays a day per league (2, 3 and 4 legs plus a Same game) and grades them when games finish.
+   Since Dec 23, 2026 (VER 2) a leg's chance is the fair chance averaged over the sportsbooks, not the Edge Finder model's.
    Usage: node parlay_lab.js            daily run (lock today's card, grade finished days)
           node parlay_lab.js --replay   rebuild the backtest from all past days (only data known before each game)
    Output: parlays.json (read by the board). Kept small: no per-candidate data is shipped to users. */
@@ -15,7 +15,7 @@ function loadModel(){
   const a = html.indexOf("/* ---------- Prop Edge Finder");
   const s = html.indexOf("const norm =", a), e = html.indexOf("function build(){", s);
   if (a < 0 || s < 0 || e < 0) throw new Error("Edge Finder code not found in index.html");
-  const code = html.slice(s, e) + "\nreturn {D, prep, evaluate, rowsOf, MODEL, dec, imp, norm, EV_MIN};";
+  const code = html.slice(s, e) + "\nreturn {D, prep, evaluate, rowsOf, MODEL, dec, imp, norm, EV_MIN, pOver};";
   return new Function("fetch", "document", code)(null, null);
 }
 const M = loadModel(), D = M.D;
@@ -34,6 +34,9 @@ const NFL_TEAMS_FULL = D.nfl_teams;
 const STAKE = 10;            // mock $10 per parlay
 const SGP_HAIRCUT = 0.8;     // books pay same-game parlays less than the straight product; we pay ourselves 80% of it
 const MIN_P = 0.5, MAX_JUICE = -300;
+const VER = 2;               // builder version, so the old builder's record stays separate
+const MIN_BOOKS = 3;         // a leg needs this many books posting it before we trust the average
+const MAX_COST = 0.015;      // never take a price more than 1.5% worse than fair
 const LOCK_MIN = 100;        // lock the card this many minutes before the first game still to start (after most injury news)
 const ET = d => new Date(d).toLocaleDateString("en-CA", {timeZone: "America/New_York"});
 const etHour = d => +new Date(d).toLocaleString("en-US", {timeZone: "America/New_York", hour: "numeric", hourCycle: "h23"});
@@ -69,81 +72,86 @@ function candidates(ids, slateOf, adj){
   return out;
 }
 
+/* ---- fair chances from the sportsbooks ----
+   Each book's Over/Under pair, with its margin removed, says what average it expects. We average those across the books and read
+   the chance of any posted line off that average. Graded at lock-time prices Nov 4 - Dec 21 this was right at every level (legs called
+   60% hit 60%, 63% hit 63%), while the model's disagreements with the books added nothing (NBA) or pointed the wrong way (NFL). */
+const PTS = /^(pts|pr|pa|pra)$/, YDS = /^(pyd|ryd|recyd|car)$/;
+function fairOf(lg, row){
+  const key = row[2], S = M.MODEL[lg]; if (!S.stats[key]) return null;
+  const count = S.count.has(key), bs = (row[10] || []).filter(b => b[1] != null && b[2] != null && b[3] != null && b[1] % 1 !== 0);
+  if (!bs.length) return null;
+  const sd = l => count ? 0 : S.sd(key, l);
+  const mus = bs.map(b => { const o = M.imp(b[2]), pm = o / (o + M.imp(b[3])); let lo = .02, hi = 4 * b[1] + 10;
+    for (let i = 0; i < 32; i++){ const m = (lo + hi) / 2; if (M.pOver(m, sd(b[1]), b[1], count) < pm) lo = m; else hi = m; } return (lo + hi) / 2; });
+  const mu = mus.reduce((a, b) => a + b, 0) / mus.length;
+  return {n: bs.length, bs, over: l => M.pOver(mu, sd(l), l, count)};
+}
+// NBA points favorites (points, and points + anything) cash far less than priced: 51% vs 58% on 850 graded legs, in both halves
+const trueP = (lg, key, p) => lg === "nba" && PTS.test(key) ? .5 + (p - .5) * .4 : p;
+function fairCandidates(ids, slateOf){
+  const out = [];
+  for (const id of ids){
+    const doc = D.props[id], g = slateOf(id); if (!doc || !g) continue;
+    for (const row of M.rowsOf(doc)){
+      const F = fairOf(doc.lg, row); if (!F || F.n < MIN_BOOKS) continue;
+      let r; try { r = M.evaluate(doc.lg, id, g, row); } catch (e) { continue; }
+      if (!r || r.skip) continue;                                   // out, doubtful, or no games to go on
+      for (const sd of ["OVER", "UNDER"]){
+        const best = {};                                            // best price at each posted line
+        for (const b of F.bs){ const o = sd === "OVER" ? b[2] : b[3]; if (o < MAX_JUICE) continue; const x = best[b[1]]; if (!x || M.dec(o) > M.dec(x.o)) best[b[1]] = {o, bk: b[0], l: b[1]}; }
+        for (const x of Object.values(best)){
+          const raw = F.over(x.l), p = trueP(doc.lg, r.key, sd === "OVER" ? raw : 1 - raw); if (p < MIN_P) continue;
+          out.push({id, lg: doc.lg, t: r.team, n: r.name, k: r.key, l: x.l, sd, o: x.o, bk: x.bk, pa: +p.toFixed(4), ev: +(p * M.dec(x.o) - 1).toFixed(4), lbl: r.label, opp: r.opp, nb: F.n});
+        }
+      }
+    }
+  }
+  return out;
+}
+// the honest chance of a leg the model picked: the books' average where there is one, else mostly the price itself
+function fairLeg(c){
+  const row = M.rowsOf(D.props[c.id]).find(r => M.norm(r[1]) === M.norm(c.n) && r[0] === c.t && r[2] === c.k), F = row && fairOf(c.lg, row);
+  if (F && F.n >= 2){ const o = F.over(c.l); return trueP(c.lg, c.k, c.sd === "OVER" ? o : 1 - o); }
+  return c.lg === "nba" ? c.pm + .25 * (c.p - c.pm) : c.pm;
+}
+
 /* ---- the four parlays ----
-   The Same-game parlay's game is kept out of the other three, so one game can't sink the whole card.
-   Tested Nov 28 on every past day: also forcing each player or game onto the card only once or twice made the picks
-   worse (legs hit 61-62% vs 69%), because it pushes out the model's best legs. So the best legs may repeat across parlays. */
+   Steady (2 legs) takes the likeliest fairly priced legs, one game each. Sharp (3) takes the next ones and never shares a player with
+   Steady, so one bad night can't sink both. Mixed (4) is the night's best 4-leg card, so it may repeat legs from the other two:
+   giving it only the leftovers made its legs hit far less (52%). Same game (4 legs) still picks with the model: the one old recipe that held up live. */
 const pkey = c => c.id + "|" + M.norm(c.n);
-function build(cands){
-  const ok = cands.filter(c => c.pa >= MIN_P);
-  const out = {};
-  let sgpId = null;
+const usable = c => c.ev >= -MAX_COST && !(c.lg === "nba" ? PTS : YDS).test(c.k);
+function build(cands, fair){
+  const out = [], used = new Set();
   const mk = (name, why, legs, sgp) => {
     const price = legs.reduce((s, l) => s * M.dec(l.o), 1) * (sgp ? SGP_HAIRCUT : 1), p = legs.reduce((s, l) => s * l.pa, 1);
-    out[name] = {name, why, sgp: !!sgp, legs: legs.map(l => ({id:l.id, lg:l.lg, t:l.t, n:l.n, k:l.k, lbl:l.lbl, l:l.l, sd:l.sd, o:l.o, bk:l.bk, p:l.pa, opp:l.opp})),
-      dec: +price.toFixed(2), p: +p.toFixed(4), ev: +(p * price - 1).toFixed(3)}; };
-  // pick n legs, one per game, staying out of the Same-game parlay's game unless the slate is too thin
-  const pick = (list, n) => {
-    for (const lvl of [0, 1]){
-      const legs = [], games = new Set();
-      for (const c of list){ if (legs.length === n) break;
-        if (games.has(c.id)) continue;
-        if (lvl < 1 && c.id === sgpId) continue;
-        if (legs.some(x => pkey(x) === pkey(c))) continue;
-        legs.push(c); games.add(c.id); }
-      if (legs.length === n) return legs;
-    }
-    return null;
+    out.push({name, why, v: VER, sgp: !!sgp, legs: legs.map(l => ({id:l.id, lg:l.lg, t:l.t, n:l.n, k:l.k, lbl:l.lbl, l:l.l, sd:l.sd, o:l.o, bk:l.bk, p:+l.pa.toFixed(4), opp:l.opp})),
+      dec: +price.toFixed(2), p: +p.toFixed(4), ev: +(p * price - 1).toFixed(3)}); };
+  const list = fair.filter(usable).sort((a, b) => b.pa - a.pa || b.ev - a.ev);
+  const pick = (n, both) => {
+    const legs = [], games = new Set(), add = c => { legs.push(c); games.add(c.id); }, free = c => !games.has(c.id) && (both || !used.has(pkey(c)));
+    if (both) for (const sd of ["OVER", "UNDER"]){ const c = list.find(c => c.sd === sd && free(c)); if (c) add(c); }
+    for (const c of list){ if (legs.length === n) break; if (free(c)) add(c); }
+    if (legs.length < n) return null;
+    legs.forEach(l => used.add(pkey(l))); return legs.sort((a, b) => b.pa - a.pa);
   };
-  // 1. Same game: the game whose 4 best legs (different players) multiply to the highest chance
+  const st = pick(2); if (st) mk("Steady", "Tonight's 2 likeliest legs at a fair price, from different games. Built to cash most often", st);
+  const sh = pick(3); if (sh) mk("Sharp", "The next 3 likeliest legs at a fair price, from different games", sh);
+  const mx = pick(4, true); if (mx) mk("Mixed", "Long shot: the night's 4 likeliest legs from 4 different games, with at least one Over and one Under. Can repeat legs from Steady and Sharp", mx);
   let best = null;
+  const ok = cands.filter(c => c.pa >= MIN_P), rbOver = c => c.lg === "nfl" && (c.k === "ryd" || c.k === "car") && c.sd === "OVER";
   for (const id of new Set(ok.map(c => c.id))){
     const legs = [], seen = new Set();
-    const rbOver = c => c.lg === "nfl" && (c.k === "ryd" || c.k === "car") && c.sd === "OVER";
     for (const c of ok.filter(c => c.id === id).sort((a, b) => b.pa - a.pa)){ if (legs.length === 4) break; if (seen.has(pkey(c))) continue;
       if (rbOver(c) && legs.some(x => rbOver(x) && x.t === c.t)) continue;   // never two rushing Overs from one backfield
       seen.add(pkey(c)); legs.push(c); }
     if (legs.length < 4) continue;
-    const p = legs.reduce((s, l) => s * l.pa, 1); if (!best || p > best.p) best = {legs, p, id};
+    const p = legs.reduce((s, l) => s * l.pa, 1); if (!best || p > best.p) best = {legs, p};
   }
-  if (best){ sgpId = best.id; mk("Same game", "Long shot: 4 players from the one game the model likes most. Legs in one game move together, and books pay same-game parlays less (we cut the payout 20%)", best.legs, true); }
-  // 2. Steady: the most likely legs that are at least break-even at their price, one per game
-  const st = pick(ok.filter(c => c.ev >= 0).sort((a, b) => b.pa - a.pa), 4);
-  if (st) mk("Steady", "The 4 most likely legs that are still fairly priced (break-even or better), one per game", st);
-  // 3. Sharp: every leg 57%+ AND priced in our favor
-  let sh = pick(ok.filter(c => c.pa >= 0.57 && c.ev > 0).sort((a, b) => b.pa - a.pa), 4), shWhy = "Every leg 57%+ and priced in our favor, one per game";
-  if (!sh){ sh = pick(ok.filter(c => c.pa >= 0.54 && c.ev > 0).sort((a, b) => b.ev - a.ev), 4); shWhy = "Thin slate: fewer 57% legs today, so every leg 54%+ and priced in our favor"; }
-  // never the same 4 legs as Steady: swap in the next-best leg instead
-  const same = (a, b) => a && b && a.length === b.length && a.every(x => b.some(y => pkey(y) === pkey(x) && y.k === x.k && y.sd === x.sd));
-  if (sh && same(sh, st)){ const base = ok.filter(c => c.pa >= (shWhy.startsWith("Thin") ? 0.54 : 0.57) && c.ev > 0).sort(shWhy.startsWith("Thin") ? (a, b) => b.ev - a.ev : (a, b) => b.pa - a.pa);
-    let alt = null; for (const drop of [...sh].reverse()){ alt = pick(base.filter(c => c !== drop), 4); if (alt && !same(alt, st)) break; alt = null; }
-    sh = alt; }
-  if (sh) mk("Sharp", shWhy, sh);
-  // 4. Mixed: 4 different games, a mix of stats and sides: 2 Overs + 2 Unders, no two legs on the same kind of stat,
-  //    each the most likely leg that fits and is break-even or better at its price
-  const mixPick = () => {
-    const pool = ok.filter(c => c.ev >= 0).sort((a, b) => b.pa - a.pa);
-    for (const lvl of [0, 1]){
-      // the best Over and the best Under first (so the card always mixes sides), then the next most likely legs from other games
-      const legs = [], games = new Set(), add = c => { legs.push(c); games.add(c.id); };
-      const free = c => !games.has(c.id) && (lvl > 0 || c.id !== sgpId) && !legs.some(x => pkey(x) === pkey(c));
-      for (const sd of ["OVER", "UNDER"]){ const c = pool.find(c => c.sd === sd && free(c)); if (c) add(c); }
-      for (const c of pool){ if (legs.length === 4) break; if (free(c)) add(c); }
-      if (legs.length === 4 && legs.some(l => l.sd === "OVER") && legs.some(l => l.sd === "UNDER")) return legs;
-    }
-    return null;
-  };
-  let mx = mixPick();
-  // never the same 4 legs as Steady: trade Steady's weakest leg for the next most likely leg from another game
-  if (mx && same(mx, st)){
-    const keep = [...mx].sort((a, b) => b.pa - a.pa).slice(0, 3), used = new Set(keep.map(l => l.id));
-    const mixedWith = c => new Set([...keep, c].map(l => l.sd)).size === 2;
-    const nx = ok.filter(c => c.ev >= 0 && !used.has(c.id) && c.id !== sgpId && !mx.some(x => pkey(x) === pkey(c)) && mixedWith(c)).sort((a, b) => b.pa - a.pa)[0];
-    mx = nx ? [...keep, nx] : null;
-  }
-  if (mx) mk("Mixed", "4 different games mixed together, Overs and Unders: the best Over, the best Under, then the next most likely fairly priced legs", mx);
-  const lg = cands.length ? cands[0].lg : null;
-  return ["Steady", "Sharp", "Same game", "Mixed"].map(n => out[n]).filter(Boolean).map(P => ({...P, lg}));
+  if (best) mk("Same game", "Long shot: 4 players from the one game the model likes most. Books pay same-game parlays less, so we cut the payout 20%", best.legs.map(c => ({...c, pa: fairLeg(c)})), true);
+  const lg = (cands[0] || fair[0] || {}).lg || null;
+  return ["Steady", "Sharp", "Same game", "Mixed"].map(n => out.find(P => P.name === n)).filter(Boolean).map(P => ({...P, lg}));
 }
 
 /* ---- grading ---- */
@@ -190,7 +198,7 @@ function summarize(days, legLog){
   const rec = {}, add = (k, P) => { const x = rec[k] ||= {w:0, l:0, push:0, pl:0, legs:0, legW:0}; if (P.res === "win") x.w++; else if (P.res === "loss") x.l++; else if (P.res === "push") x.push++; x.pl += P.pl || 0;
     for (const l of P.legs){ if (l.r === "win" || l.r === "loss"){ x.legs++; if (l.r === "win") x.legW++; } } };
   for (const d of Object.values(days)) for (const P of d.parlays){ if (P.res === "open" || !P.res) continue;
-    const pre = d.replay ? "replay|" : "live|";
+    const pre = d.replay ? "replay|" : P.v === VER ? "live|" : "old|";   // "old" = the first builder's live record, Nov 28 - Dec 22, 2026
     add(pre + P.name, P); add(pre + "All", P);
     for (const lg of new Set(P.legs.map(l => l.lg))){ add(lg + "|" + pre + P.name, P); add(lg + "|" + pre + "All", P); } }
   for (const x of Object.values(rec)) x.pl = +x.pl.toFixed(2);
@@ -218,10 +226,10 @@ function run(replay){
     for (const d of allDays){
       const sub = {}; for (const [k, v] of Object.entries(saveGames)) if ((v.date || k.slice(0, 10)) < d) sub[k] = v;
       D.games = sub; M.prep(); const adj = learn(legLog.filter(l => l.d < d));
-      const cands = candidates(nbaIds(d), id => D.slate[id], adj);
+      const cands = candidates(nbaIds(d), id => D.slate[id], adj), fair = fairCandidates(nbaIds(d), id => D.slate[id]);
       D.games = saveGames;
       if (global.EXP) global.EXP(d, cands);
-      days[d] = {replay: 1, parlays: build(cands)}; grade(days[d]);
+      days[d] = {replay: 1, parlays: build(cands, fair)}; grade(days[d]);
       for (const c of cands) legLog.push({d, id: c.id, lg: c.lg, t: c.t, n: c.n, k: c.k, l: c.l, sd: c.sd, g: statGroup(c.k), p: c.p});
     }
     // NFL: one card per week (Sunday) using only earlier weeks' logs
@@ -231,11 +239,11 @@ function run(replay){
         cut[t] = {...td, players: pl}; }
       D.nfl_teams = cut; M.prep(); const adj = learn(legLog.filter(l => !liveDays.includes(l.d)));
       const ids = Object.keys(D.props).filter(id => id.startsWith("w" + String(w).padStart(2, "0") + "-"));
-      const cands = candidates(ids, nflSlate, adj);
+      const cands = candidates(ids, nflSlate, adj), fair = fairCandidates(ids, nflSlate);
       D.nfl_teams = NFL_TEAMS_FULL;
       const key = "nfl-w" + String(w).padStart(2, "0");
       if (global.EXP) global.EXP(key, cands);
-      const P = build(cands);
+      const P = build(cands, fair);
       days[key] = {replay: 1, nfl: w, parlays: P}; grade(days[key]);
       for (const c of cands) legLog.push({d: key, id: c.id, lg: "nfl", t: c.t, n: c.n, k: c.k, l: c.l, sd: c.sd, g: statGroup(c.k), p: c.p});
     }
@@ -261,7 +269,8 @@ function run(replay){
       if (!first || first <= now || !(process.env.LAB_FORCE || first - now <= LOCK_MIN * 60e3)) continue;
       const cands = candidates(ids, sl, learn(legLog)).filter(c => Date.parse(sl(c.id).start) > now);
       if (cands.length < 12) continue;
-      const parlays = build(cands); if (!parlays.length) continue;
+      const fair = fairCandidates(ids, sl).filter(c => Date.parse(sl(c.id).start) > now);
+      const parlays = build(cands, fair); if (!parlays.length) continue;
       const day = days[today] ||= {created: new Date(now).toISOString(), split: 1, parlays: []};
       day.parlays.push(...parlays); day.split = 1; (day.locked ||= {})[lg] = new Date(now).toISOString();
       for (const c of cands) legLog.push({d: today, id: c.id, lg: c.lg, t: c.t, n: c.n, k: c.k, l: c.l, sd: c.sd, g: statGroup(c.k), p: c.p});
@@ -275,9 +284,10 @@ function run(replay){
       M.prep(); const now = Date.now();
       const up = [...nbaIds(today), ...nflIdsOn(today)].filter(id => { const g = D.slate[id] || D.nfl_slate[id]; return g && g.status === "scheduled" && Date.parse(g.start) > now; });
       if (up.length){
-        const fresh = candidates(up, id => D.slate[id] || D.nfl_slate[id], learn(legLog)).filter(c => c.pa >= MIN_P).sort((a, b) => b.pa - a.pa);
-        const per = {}, slim = [];
-        for (const c of fresh){ const k = c.id + c.sd; if ((per[k] = (per[k] || 0) + 1) > 25) continue;
+        const fresh = fairCandidates(up, id => D.slate[id] || D.nfl_slate[id]).sort((a, b) => usable(b) - usable(a) || b.pa - a.pa);
+        const per = {}, slim = [], had = new Set();
+        for (const c of fresh){ const one = pkey(c) + c.k + c.sd; if (had.has(one)) continue; had.add(one);   // one line per player and stat
+          const k = c.id + c.sd; if ((per[k] = (per[k] || 0) + 1) > 25) continue;
           slim.push({id:c.id, lg:c.lg, t:c.t, n:c.n, k:c.k, lbl:c.lbl, l:c.l, sd:c.sd, o:c.o, bk:c.bk, p:c.pa, ev:c.ev, opp:c.opp}); }
         live.pool = [...(live.pool || []).filter(l => !up.includes(l.id)), ...slim];
         grade(live);

@@ -129,3 +129,20 @@ No JSON contracts changed. The page reads the existing `status.json` `errors` li
   NBA Mixed 7-20 +$81, NFL Mixed 3-4 +$150 (7 weeks: small sample).
 - **⚠️ Same backfield (NFL Edge Finder)**: when two running backs from one team both lean Over on rushing yards or carries,
   both cards say "⚠️ Same backfield as …: take one Over, not both". Parlay Lab's Same game parlay never takes two such Overs.
+
+## Parlay Lab: new builder (Dec 22, 2026)
+
+The first builder went 11-80 live (-$365.61). Every live card was rebuilt from the data saved in git at lock time (99.6% of logged legs matched)
+and each leg checked against real prices. Findings:
+
+- **The Edge Finder model's disagreement with the books carries no proven signal.** Nov 28 - Dec 21, 14,000+ legs: NBA weight 0.13 (se 0.19), NFL -0.51
+  (se 0.40, wrong way). The old recipes hunted for exactly those gaps, so legs sold as ~65% hit 54% (Steady 0-19, Sharp 1-18, Mixed 2-17).
+- **The average of 3-4 books, margin removed, is calibrated at every level** (Nov 4 - Dec 21): 60% legs hit 60%, 63% hit 63%.
+- **NBA points favorites (pts, pr, pa, pra) are overrated**: 51% hit vs 58% priced, in both halves. Skipped in Steady/Sharp/Mixed, marked down elsewhere.
+- One book's price being off from the others was not profitable by itself either (about -2% to -4% per leg at the best price, vs -6% to -9% at a random one).
+
+What changed (`VER = 2`): leg chance = `fairOf` (books' average, 3+ books); price never more than 1.5% worse than fair; best price across books.
+Steady 2 legs, Sharp the next 3, Mixed the best 4 (one Over, one Under at least), Same game 4 legs (still picked by the model: 70% of legs
+hit live) with its chance now stated from the books. Replay on the same live days: 30-74 against 25.9 expected wins, -$48 (old builder: 11-80, -$366).
+The rules were chosen partly on these same days, so the live record from Dec 23 is the real test. No positive edge is proven: expect a small loss over time.
+Records are kept apart: `live|` = new builder, `old|` = first builder, `replay|` = first builder's backtest.

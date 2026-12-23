@@ -236,7 +236,7 @@ footer a{color:var(--court)}
     <button role="tab" id="tb-nba" aria-controls="tab-nba" aria-selected="true">NBA</button>
     <button role="tab" id="tb-nfl" aria-controls="tab-nfl" aria-selected="false">NFL</button>
   </nav>
-<details id="pl" aria-label="Parlay Lab"><summary>Parlay Lab <small id="pl-sum">4 mock 4-leg parlays a day, graded automatically · tap to open</small></summary><div class="pl-b" id="pl-b"><p class="muted">Loading…</p></div></details>
+<details id="pl" aria-label="Parlay Lab"><summary>Parlay Lab <small id="pl-sum">2, 3 and 4-leg mock parlays every game day, graded automatically · tap to open</small></summary><div class="pl-b" id="pl-b"><p class="muted">Loading…</p></div></details>
 <div id="tab-nba" class="tabp" role="tabpanel" aria-labelledby="tb-nba">
   <header>
     <h1><span>NBA</span> Prop Board</h1>
@@ -3634,27 +3634,22 @@ function recalc(P){
     else { P.res = "win"; P.pl = +(DATA.stake * (w.reduce((s, l) => s * dec(l.o), 1) * hc - 1)).toFixed(2); } }
   return P;
 }
-// same recipe as parlay_lab.js, run on one side of the pool
+// same recipe as parlay_lab.js (build), run on one side of the pool
+const PTSK = {nba: /^(pts|pr|pa|pra)$/, nfl: /^(pyd|ryd|recyd|car)$/};
 function buildSide(pool, side){
-  const ok = pool.filter(c => c.sd === side), out = [], word = side === "OVER" ? "Overs" : "Unders";
-  let sgpId = null;
-  const pick = (list, n, avoid) => { for (const lvl of [0, 1]){ const legs = [], games = new Set();
-      for (const c of list){ if (legs.length === n) break; if (games.has(c.id) || (lvl < 1 && c.id === sgpId) || legs.some(x => pk(x) === pk(c))) continue; legs.push(c); games.add(c.id); }
-      if (legs.length === n && !(avoid && legs.every(x => avoid.some(y => lkey(y) === lkey(x))))) return legs; }
-    return null; };
+  const ok = pool.filter(c => c.sd === side).sort((a, b) => b.p - a.p), out = [], word = side === "OVER" ? "Overs" : "Unders", used = new Set();
+  const list = ok.filter(c => c.ev >= -.015 && !PTSK[c.lg].test(c.k));
+  const pick = (n, reuse) => { const legs = [], games = new Set();
+    for (const c of list){ if (legs.length === n) break; if (games.has(c.id) || (!reuse && used.has(pk(c)))) continue; legs.push(c); games.add(c.id); }
+    if (legs.length < n) return null; legs.forEach(l => used.add(pk(l))); return legs; };
+  const st = pick(2); if (st) out.push({name: "Steady", why: `${word} only: the 2 likeliest legs at a fair price, from different games`, legs: st});
+  const sh = pick(3); if (sh) out.push({name: "Sharp", why: `${word} only: the next 3 likeliest legs at a fair price`, legs: sh});
   let best = null;
   for (const id of new Set(ok.map(c => c.id))){ const legs = [];
-    for (const c of ok.filter(c => c.id === id).sort((a, b) => b.p - a.p)){ if (legs.length === 4) break; if (!legs.some(x => pk(x) === pk(c))) legs.push(c); }
-    if (legs.length === 4){ const p = legs.reduce((s, l) => s * l.p, 1); if (!best || p > best.p) best = {legs, p, id}; } }
-  if (best) sgpId = best.id;
-  const st = pick(ok.filter(c => c.ev >= 0).sort((a, b) => b.p - a.p), 4);
-  if (st) out.push({name: "Steady", why: `${word} only: the 4 most likely fairly-priced legs, one per game`, legs: st});
-  let sh = pick(ok.filter(c => c.p >= .57 && c.ev > 0).sort((a, b) => b.p - a.p), 4, st), why = `${word} only: every leg 57%+ and priced in our favor`;
-  if (!sh){ sh = pick(ok.filter(c => c.p >= .54 && c.ev > 0).sort((a, b) => b.ev - a.ev), 4, st); why = `${word} only, thin slate: every leg 54%+ and priced in our favor`; }
-  if (sh) out.push({name: "Sharp", why, legs: sh});
-  if (best) out.push({name: "Same game", sgp: true, why: `${word} only: 4 players from the one game the model likes most (payout cut 20%)`, legs: best.legs});
-  const val = pick(ok.filter(c => c.ev > 0).sort((a, b) => b.ev - a.ev), 4, st);
-  if (val) out.push({name: "Best value", why: `${word} only: the 4 legs priced most in our favor, one per game`, legs: val});
+    for (const c of ok.filter(c => c.id === id)){ if (legs.length === 4) break; if (!legs.some(x => pk(x) === pk(c))) legs.push(c); }
+    if (legs.length === 4){ const p = legs.reduce((s, l) => s * l.p, 1); if (!best || p > best.p) best = {legs, p}; } }
+  if (best) out.push({name: "Same game", sgp: true, why: `${word} only: 4 players from one game (payout cut 20%)`, legs: best.legs});
+  const lo = pick(4, true); if (lo) out.push({name: "Long shot", why: `${word} only: the 4 likeliest legs from 4 different games`, legs: lo});
   return out.map(P => ({...P, custom: true, legs: P.legs.map(l => ({...l}))}));
 }
 function shown(){
@@ -3713,21 +3708,22 @@ function draw(){
   DAYS[lg] = DAY;
   const d = DATA.days[DAY], r0 = DATA.rec, names = ["Steady", "Sharp", "Same game", "Mixed"];
   const r = new Proxy({}, {get: (_, k) => r0[lg + "|" + k]});
-  const live = names.some(n => r["live|" + n]);
+  const sec = (pre, t) => names.some(n => r[pre + n]) ? `<tr><td colspan="5" class="pl-note" style="text-align:left;white-space:normal">${t}</td></tr>` + names.map(n => recRow(n, r[pre + n])).join("") + recRow("All", r[pre + "All"]) : "";
   const today = todayET(), noLiveToday = !(DATA.days[today] && !DATA.days[today].replay && hasLg(DATA.days[today], lg));
   if (VIEW !== "all" && !d.pool) VIEW = "all";
   SHOWN = shown();
   const vb = (v, t) => `<button type="button" data-pl-act="view" data-v="${v}" class="${VIEW === v ? "on" : ""}" aria-pressed="${VIEW === v}" ${v !== "all" && !d.pool ? "disabled" : ""}>${t}</button>`;
   body.innerHTML = `<div class="pl-bar"><select id="pl-d" aria-label="Day">${keys.map(k => `<option value="${k}" ${k === DAY ? "selected" : ""}>${esc(dayLbl(k))}</option>`).join("")}</select>
       <div class="pl-v" role="group" aria-label="Which side">${vb("all", "All")}${vb("over", "Overs only")}${vb("under", "Unders only")}</div>
-      <span class="pl-note">${VIEW === "all" ? `Mock $${DATA.stake} per parlay. % = the model's chance all 4 legs hit. NBA and NFL each get their own 4 parlays from their own legs, locked about 100 minutes before that league's first game (after injury news), never changed after.` : `${VIEW === "over" ? "Overs" : "Unders"} only, built from today's legs the model gives 50%+. Your version: the mock record still uses the locked card.`}${canSwap(d) ? " Tap ⇄ Swap on a leg to trade it for another." : d.pool ? "" : " Overs/Unders and swaps work on today's card."}</span></div>
+      <span class="pl-note">${VIEW === "all" ? `Mock $${DATA.stake} per parlay. % = the chance every leg hits. NBA and NFL each get their own 4 parlays from their own legs, locked about 100 minutes before that league's first game (after injury news), never changed after.` : `${VIEW === "over" ? "Overs" : "Unders"} only, built from today's legs with a 50%+ chance. Your version: the mock record still uses the locked card.`}${canSwap(d) ? " Tap ⇄ Swap on a leg to trade it for another." : d.pool ? "" : " Overs/Unders and swaps work on today's card."}</span></div>
     ${noLiveToday ? `<p class="pl-note">${lg === "nfl" ? "No NFL games today. The next live NFL card locks about 100 minutes before the next NFL kickoff; past weeks below are backtests." : "No NBA card today yet. It locks about 100 minutes before the first tip-off."}</p>` : ""}
-    <div class="pl-g">${SHOWN.map(card).join("") || `<p class="muted">${VIEW === "all" ? "No parlay today: not enough posted lines." : "Not enough 50%+ " + (VIEW === "over" ? "Overs" : "Unders") + " today to build a 4-leg parlay."}</p>`}</div>
+    <div class="pl-g">${SHOWN.map(card).join("") || `<p class="muted">${VIEW === "all" ? "No parlay today: not enough posted lines." : "Not enough 50%+ " + (VIEW === "over" ? "Overs" : "Unders") + " today to build a parlay."}</p>`}</div>
     <h3 style="margin:6px 0 0;font-size:14px">Record</h3>
     <div style="overflow-x:auto"><table class="pl-t"><thead><tr><th>Parlay</th><th>W-L</th><th>Legs hit</th><th>P/L</th><th>ROI</th></tr></thead><tbody>
-      ${live ? `<tr><td colspan="5" class="pl-note" style="text-align:left;white-space:normal">Live (picked before the games)</td></tr>` + names.map(n => recRow(n, r["live|" + n])).join("") + recRow("All", r["live|All"]) : ""}
-      <tr><td colspan="5" class="pl-note" style="text-align:left;white-space:normal">Backtest (past days, using only stats known before each game)</td></tr>${names.map(n => recRow(n, r["replay|" + n])).join("")}${recRow("All", r["replay|All"])}</tbody></table></div>
-    <p class="pl-note">How it learns: every graded leg is compared with the chance the model gave it. When a kind of leg (say NFL rushing Overs) keeps cashing less than promised, its chance is marked down before the next day's picks. Backtest NBA days through Nov 16 overlap the games the model was fitted on, so the live record is the real test. Mock results only, not betting advice.</p>`;
+      ${sec("live|", "New builder, live since Dec 23") || `<tr><td colspan="5" class="pl-note" style="text-align:left;white-space:normal">New builder: starts Dec 23, no finished parlays yet</td></tr>`}
+      ${sec("old|", "Old builder, live Nov 28 to Dec 22 (retired)")}
+      ${sec("replay|", "Old builder, backtest on earlier days")}</tbody></table></div>
+    <p class="pl-note">How it picks: every leg's chance is the average of what the sportsbooks' own prices say, with their cut removed. We graded that on every game since Nov 4 and it was right: legs called 60% hit about 60%. Then we take the likeliest legs, skip points props (their favorites cash less than priced) and use the best price we can find. The books still keep a small edge, so expect to lose a little over time. Mock results only, not betting advice.</p>`;
   document.getElementById("pl-d").onchange = e => { DAY = e.target.value; DAYS[LG()] = DAY; OPEN = null; draw(); };
   prepImages();
 }
